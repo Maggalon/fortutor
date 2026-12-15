@@ -1131,7 +1131,18 @@ function Homework({ s, onDialog, match, mutate, refresh, notify }: ViewProps & {
                       }
                     />
                     <div>
-                      <h3>{a.title}</h3>
+                      {teacher ? (
+                  <h3
+                    className="clickable-title"
+                    onClick={() =>
+                      onDialog({ type: "assignment-detail", id: a.id })
+                    }
+                  >
+                    {a.title}
+                  </h3>
+                ) : (
+                  <h3>{a.title}</h3>
+                )}
                       <p>
                         {s.students.find((x) => x.id === w.studentId)?.name} ·{" "}
                         {date(w.createdAt)}
@@ -1232,7 +1243,18 @@ function Homework({ s, onDialog, match, mutate, refresh, notify }: ViewProps & {
                   )}
                   <span>{a.maxScore} баллов</span>
                 </div>
-                <h3>{a.title}</h3>
+                {teacher ? (
+                  <h3
+                    className="clickable-title"
+                    onClick={() =>
+                      onDialog({ type: "assignment-detail", id: a.id })
+                    }
+                  >
+                    {a.title}
+                  </h3>
+                ) : (
+                  <h3>{a.title}</h3>
+                )}
                 <p className="assignment-text pre-wrap">{a.text}</p>
                 {a.links.length > 0 && (
                   <div className="assignment-links">
@@ -1263,6 +1285,15 @@ function Homework({ s, onDialog, match, mutate, refresh, notify }: ViewProps & {
                       {works.length} из {a.studentIds.length} сдали
                     </span>
                     <div className="work-actions">
+                      <button
+                        type="button"
+                        className="text-button"
+                        onClick={() =>
+                          onDialog({ type: "assignment-detail", id: a.id })
+                        }
+                      >
+                        Открыть
+                      </button>
                       {!a.archived && (
                         <button
                           type="button"
@@ -1817,15 +1848,16 @@ function Settings({
   } | null>(null);
   const teacher = s.user.role === "teacher";
   useEffect(() => {
+    const targetRole = teacher ? "teacher" : "student";
     if (
       botConnection &&
       s.bindings.some(
-        (b) => b.channel === botConnection.channel && b.role === "student",
+        (b) => b.channel === botConnection.channel && b.role === targetRole,
       )
     ) {
       setBotConnection(null);
     }
-  }, [s.bindings, botConnection]);
+  }, [s.bindings, botConnection, teacher]);
   async function save(body: unknown) {
     setBusy(true);
     setError("");

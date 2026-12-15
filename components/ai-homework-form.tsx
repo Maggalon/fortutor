@@ -30,6 +30,12 @@ const localInput = (iso: string) => {
     .slice(0, 16);
 };
 
+const splitSubjects = (raw?: string) =>
+  (raw || "")
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+
 export default function AiHomeworkForm({
   s,
   mutate,
@@ -41,7 +47,9 @@ export default function AiHomeworkForm({
 }) {
   const [studentId, setStudentId] = useState(s.students[0]?.id || "");
   const selectedStudent = s.students.find((x) => x.id === studentId);
-  const [subject, setSubject] = useState(selectedStudent?.subject || "Математика");
+  const [subject, setSubject] = useState(
+    splitSubjects(selectedStudent?.subject)[0] || "Математика",
+  );
   const [topic, setTopic] = useState("");
   const [taskCount, setTaskCount] = useState(5);
   const [extraInstructions, setExtraInstructions] = useState("");
@@ -57,7 +65,7 @@ export default function AiHomeworkForm({
 
   const subjectSuggestions = useMemo(() => {
     const set = new Set<string>();
-    if (selectedStudent?.subject) set.add(selectedStudent.subject);
+    for (const sub of splitSubjects(selectedStudent?.subject)) set.add(sub);
     for (const l of s.lessons) {
       if (l.studentIds.includes(studentId) && l.subject) {
         set.add(l.subject);
@@ -70,7 +78,8 @@ export default function AiHomeworkForm({
     setStudentId(nextId);
     setDraft(null);
     const st = s.students.find((x) => x.id === nextId);
-    if (st?.subject) setSubject(st.subject);
+    const first = splitSubjects(st?.subject)[0];
+    if (first) setSubject(first);
   }
 
   async function generate() {

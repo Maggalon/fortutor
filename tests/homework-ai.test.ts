@@ -411,3 +411,92 @@ test("teacher bot linking + AI homework generation, missing-submission alert, an
     await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
 });
+
+test("assignment.update and assignment.delete work before submission and reject after submission", () => {
+  const d = seed();
+  const teacher = d.accounts.find((x) => x.role === "teacher")!;
+  const student = d.students[0]!;
+  const studentAcc = d.accounts.find((x) => x.studentId === student.id)!;
+  d.assignments = [];
+  d.submissions = [];
+
+  const created = act(d, teacher, {
+    action: "assignment.create",
+    title: "Старое название",
+    subject: "Математика",
+    text: "Решить задачи 1-3",
+    links: [],
+    fileIds: [],
+    studentIds: [student.id],
+    deadline: "2026-06-10T12:00:00.000Z",
+    maxScore: 10,
+  }) as { id: string };
+
+  // Update before submission succeeds
+  act(d, teacher, {
+    action: "assignment.update",
+    id: created.id,
+    title: "Новое название",
+    subject: "Физика",
+    text: "Решить задачи 1-5",
+    links: [],
+    fileIds: [],
+    studentIds: [student.id],
+    deadline: "2026-06-12T12:00:00.000Z",
+    maxScore: 12,
+    aiCheckEnabled: true,
+  });
+  const updated = d.assignments.find((x) => x.id === created.id)!;
+  assert.equal(updated.title, "Новое название");
+  assert.equal(updated.subject, "Физика");
+  assert.equal(updated.maxScore, 12);
+
+  // Create a second assignment and delete it before submission
+  const toDelete = act(d, teacher, {
+    action: "assignment.create",
+    title: "На удаление",
+    subject: "Математика",
+    text: "Черновик",
+    links: [],
+    fileIds: [],
+    studentIds: [student.id],
+    deadline: "2026-06-10T12:00:00.000Z",
+    maxScore: 5,
+  }) as { id: string };
+  act(d, teacher, { action: "assignment.delete", id: toDelete.id });
+  assert.equal(
+    d.assignments.some((x) => x.id === toDelete.id),
+    false,
+  );
+
+  // After student submits, both update and delete are rejected
+  submit(
+    d,
+    teacher.tutorId,
+    student.id,
+    created.id,
+    "Мое решение",
+    [],
+    studentAcc,
+  );
+  assert.throws(
+    () =>
+      act(d, teacher, {
+        action: "assignment.update",
+        id: created.id,
+        title: "Попытка изменить",
+        subject: "Физика",
+        text: "Текст",
+        links: [],
+        fileIds: [],
+        studentIds: [student.id],
+        deadline: "2026-06-12T12:00:00.000Z",
+        maxScore: 12,
+      }),
+    /уже отправил решение/,
+  );
+  assert.throws(
+    () => act(d, teacher, { action: "assignment.delete", id: created.id }),
+    /уже отправил решение/,
+  );
+});

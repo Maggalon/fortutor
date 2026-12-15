@@ -69,6 +69,23 @@ export const actionSchema = z.discriminatedUnion("action", [
     aiCheckEnabled: z.boolean().optional(),
   }),
   z.object({
+    action: z.literal("assignment.update"),
+    id: text,
+    title: text,
+    subject: text,
+    text: z.string().min(1).max(20000),
+    links: z.array(z.url()).max(20),
+    fileIds: ids.max(10),
+    studentIds: ids.min(1),
+    deadline: date,
+    maxScore: z.number().int().min(1).max(1000),
+    aiCheckEnabled: z.boolean().optional(),
+  }),
+  z.object({
+    action: z.literal("assignment.delete"),
+    id: text,
+  }),
+  z.object({
     action: z.literal("assignment.archive"),
     id: text,
     archived: z.boolean(),
@@ -475,6 +492,52 @@ export function act(d: Database, u: Account, input: unknown) {
           `assignment-${item.id}`,
         );
       return { id: item.id };
+    }
+    case "assignment.update": {
+      const item = owned(d.assignments, u, a.id);
+      assert(
+        !d.submissions.some((x) => x.assignmentId === item.id),
+        "Нельзя изменить задание: ученик уже отправил решение",
+        409,
+      );
+      validateStudents(a.studentIds);
+      filesAllowed(d, u, a.fileIds);
+      assert(
+        a.links.every((x) => /^https?:\/\//.test(x)),
+        "Ссылки должны начинаться с http или https",
+      );
+      Object.assign(item, {
+        title: a.title,
+        subject: a.subject,
+        text: a.text,
+        links: a.links,
+        fileIds: a.fileIds,
+        studentIds: a.studentIds,
+        deadline: a.deadline,
+        maxScore: a.maxScore,
+        aiCheckEnabled: a.aiCheckEnabled ?? item.aiCheckEnabled,
+      });
+      return {};
+    }
+    case "assignment.delete": {
+      const item = owned(d.assignments, u, a.id);
+      assert(
+        !d.submissions.some((x) => x.assignmentId === item.id),
+        "Нельзя удалить задание: ученик уже отправил решение",
+        409,
+      );
+      d.assignments = d.assignments.filter((x) => x.id !== item.id);
+      d.jobs = d.jobs.filter(
+        (j) =>
+          !(
+            j.tutorId === u.tutorId &&
+            j.status === "pending" &&
+            (j.assignmentId === item.id ||
+              j.id.startsWith(`deadline-${item.id}-`) ||
+              j.id.startsWith(`ai-check-${item.id}-`))
+          ),
+      );
+      return {};
     }
     case "assignment.archive":
       owned(d.assignments, u, a.id).archived = a.archived;

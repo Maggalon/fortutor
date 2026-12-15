@@ -15,6 +15,7 @@ export type DialogState = {
     | "lesson-detail"
     | "assignment"
     | "assignment-ai"
+    | "assignment-detail"
     | "review"
     | "submit"
     | "payment"
@@ -30,6 +31,7 @@ export const dialogTitle: Record<DialogState["type"], string> = {
   "lesson-detail": "Занятие",
   assignment: "Новое домашнее задание",
   "assignment-ai": "Сгенерировать ДЗ с ИИ",
+  "assignment-detail": "Домашнее задание",
   review: "Проверка работы",
   submit: "Сдать домашнее задание",
   payment: "Зафиксировать оплату",
@@ -236,6 +238,17 @@ export default function Forms({
       x.id ===
       (dialog.type === "review" ? submission?.assignmentId : dialog.id),
   );
+  const [keptFileIds, setKeptFileIds] = useState<string[]>(
+    () => assignment?.fileIds || [],
+  );
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const assignmentSubmissions = assignment
+    ? s.submissions.filter((x) => x.assignmentId === assignment.id)
+    : [];
+  const canEditAssignment =
+    dialog.type === "assignment-detail" &&
+    s.user.role === "teacher" &&
+    assignmentSubmissions.length === 0;
   const group = s.groups.find((x) => x.id === dialog.id);
   const paymentStudent = s.students.find((x) => x.id === selectedStudent);
   const funds = paymentStudent ? finance(s, paymentStudent) : undefined;
@@ -367,14 +380,27 @@ export default function Forms({
     let body: unknown;
     switch (dialog.type) {
       case "student":
-      case "student-edit":
+      case "student-edit": {
+        const pickedSubjects = list("subjects");
+        const extraSubject = value("customSubject").trim();
+        const combinedSubjects = [
+          ...pickedSubjects,
+          ...extraSubject
+            .split(",")
+            .map((x) => x.trim())
+            .filter(Boolean),
+        ];
+        const uniqueSubjects = Array.from(new Set(combinedSubjects));
+        if (!uniqueSubjects.length) {
+          throw new Error("Выберите хотя бы один предмет");
+        }
         body = {
           action:
             dialog.type === "student" ? "student.create" : "student.update",
           id: student?.id,
           name: value("name"),
           email: value("email"),
-          subject: value("subject"),
+          subject: uniqueSubjects.join(", "),
           grade: value("grade"),
           billing: value("billing"),
           rate: num("rate"),
@@ -383,6 +409,7 @@ export default function Forms({
           note: value("note"),
         };
         break;
+      }
       case "group":
         body = {
           action: "group.save",
@@ -420,13 +447,21 @@ export default function Forms({
         };
         break;
       case "assignment":
+      case "assignment-detail":
         body = {
-          action: "assignment.create",
+          action:
+            dialog.type === "assignment"
+              ? "assignment.create"
+              : "assignment.update",
+          id: dialog.type === "assignment-detail" ? assignment?.id : undefined,
           title: value("title"),
           subject: value("subject"),
           text: value("text"),
           studentIds: list("studentIds"),
-          fileIds,
+          fileIds:
+            dialog.type === "assignment-detail"
+              ? Array.from(new Set([...keptFileIds, ...fileIds]))
+              : fileIds,
           links: value("links")
             .split("\n")
             .map((x) => x.trim())
@@ -500,28 +535,63 @@ export default function Forms({
         }
       }}
     >
+      {(dialog.type === "student" || dialog.type === "student-edit") &&
+        (() => {
+          const existingSubjects = base.subject
+            .split(",")
+            .map((x) => x.trim())
+            .filter(Boolean);
+          const preset = ["Математика", "Физика"];
+          const customSubjects = existingSubjects.filter(
+            (x) => !preset.includes(x),
+          );
+          return (
+            <>
+              <Field label="Имя и фамилия">
+                <input
+                  name="name"
+                  required
+                  defaultValue={base.name}
+                  placeholder="Александра Волкова"
+                />
+              </Field>
+              <div className="field">
+                <span>Предметы</span>
+                <div className="subject-checks">
+                  {preset.map((sub) => (
+                    <label className="checkbox-row" key={sub}>
+                      <input
+                        type="checkbox"
+                        name="subjects"
+                        value={sub}
+                        defaultChecked={existingSubjects.includes(sub)}
+                      />
+                      {sub}
+                    </label>
+                  ))}
+                </div>
+              </div>
+              <div className="form-grid">
+                <Field label="Другой предмет (необязательно)">
+                  <input
+                    name="customSubject"
+                    defaultValue={customSubjects.join(", ")}
+                    placeholder="Например, Информатика"
+                  />
+                </Field>
+                <Field label="Класс или уровень">
+                  <input
+                    name="grade"
+                    defaultValue={base.grade}
+                    placeholder="11 класс"
+                  />
+                </Field>
+              </div>
+            </>
+          );
+        })()}
       {(dialog.type === "student" || dialog.type === "student-edit") && (
         <>
-          <Field label="Имя и фамилия">
-            <input
-              name="name"
-              required
-              defaultValue={base.name}
-              placeholder="Александра Волкова"
-            />
-          </Field>
-          <div className="form-grid">
-            <Field label="Предмет">
-              <input name="subject" required defaultValue={base.subject} />
-            </Field>
-            <Field label="Класс или уровень">
-              <input
-                name="grade"
-                defaultValue={base.grade}
-                placeholder="11 класс"
-              />
-            </Field>
-          </div>
           <Field label="Email ученика (необязательно)">
             <input name="email" type="email" defaultValue={base.email} />
           </Field>
@@ -751,6 +821,182 @@ export default function Forms({
           <StudentsPick s={s} />
         </>
       )}
+      {dialog.type === "assignment-detail" && assignment && (
+        canEditAssignment ? (
+          <>
+            <Field label="Тема задания">
+              <input
+                name="title"
+                required
+                defaultValue={assignment.title}
+              />
+            </Field>
+            <div className="form-grid">
+              <Field label="Предмет">
+                <input
+                  name="subject"
+                  required
+                  defaultValue={assignment.subject}
+                />
+              </Field>
+              <Field label="Максимальный балл">
+                <input
+                  name="maxScore"
+                  type="number"
+                  required
+                  min={1}
+                  max={1000}
+                  defaultValue={assignment.maxScore}
+                />
+              </Field>
+            </div>
+            <Field label="Что нужно сделать">
+              <textarea
+                name="text"
+                required
+                rows={4}
+                defaultValue={assignment.text}
+              />
+            </Field>
+            <Field label="Срок сдачи" hint="Время в часовом поясе браузера">
+              <input
+                name="deadline"
+                type="datetime-local"
+                required
+                defaultValue={localInput(new Date(assignment.deadline))}
+              />
+            </Field>
+            <Field label="Ссылки (по одной на строку)">
+              <textarea
+                name="links"
+                rows={2}
+                defaultValue={assignment.links.join("\n")}
+                placeholder="https://…"
+              />
+            </Field>
+            {keptFileIds.length > 0 && (
+              <div className="field">
+                <span>Прикрепленные файлы</span>
+                {keptFileIds.map((fid) => {
+                  const f = s.files.find((x) => x.id === fid);
+                  return (
+                    <div key={fid} className="uploaded">
+                      <a
+                        href={`/api/files/${fid}`}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {f?.name || "Файл"}
+                      </a>
+                      <button
+                        type="button"
+                        className="text-button"
+                        onClick={() =>
+                          setKeptFileIds((old) => old.filter((x) => x !== fid))
+                        }
+                      >
+                        Убрать
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            <FilesUpload
+              onFiles={setFileIds}
+              demo={s.demo}
+              onBusy={setUploading}
+            />
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                name="aiCheckEnabled"
+                defaultChecked={!!assignment.aiCheckEnabled}
+              />
+              Автоматически проверять ИИ за 1 час до срока сдачи (с отчетом в бот)
+            </label>
+            <StudentsPick s={s} selected={assignment.studentIds} />
+            <div className="danger-zone">
+              {confirmDelete ? (
+                <>
+                  <span>Удалить это домашнее задание?</span>
+                  <div className="work-actions">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(false)}
+                    >
+                      Отмена
+                    </button>
+                    <button
+                      type="button"
+                      className="danger-button"
+                      disabled={busy}
+                      onClick={() =>
+                        void perform({
+                          action: "assignment.delete",
+                          id: assignment.id,
+                        })
+                      }
+                    >
+                      Да, удалить
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="text-button danger-text"
+                  disabled={busy}
+                  onClick={() => setConfirmDelete(true)}
+                >
+                  Удалить задание
+                </button>
+              )}
+            </div>
+          </>
+        ) : (
+          <div className="work-context">
+            <Badge tone="green">{assignment.subject}</Badge>
+            <h3>{assignment.title}</h3>
+            <p className="muted">
+              Срок сдачи: {new Date(assignment.deadline).toLocaleString("ru-RU")} ·{" "}
+              {assignment.maxScore} баллов
+            </p>
+            <p className="pre-wrap">{assignment.text}</p>
+            {assignment.links.map((link) => (
+              <a key={link} href={link} target="_blank" rel="noreferrer">
+                {link}
+              </a>
+            ))}
+            <FileLinks ids={assignment.fileIds} files={s.files} />
+            <p className="notice">
+              Ученик уже прислал решение — редактирование и удаление задания
+              недоступны.
+            </p>
+            {assignmentSubmissions.map((w) => (
+              <div key={w.id} className="uploaded">
+                <span>
+                  {s.students.find((x) => x.id === w.studentId)?.name} ·{" "}
+                  {w.status === "reviewed"
+                    ? `Проверено (${w.score}/${assignment.maxScore})`
+                    : w.status === "revision"
+                      ? "На доработке"
+                      : "На проверке"}
+                </span>
+                {w.status === "submitted" && (
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => onDialog({ type: "review", id: w.id })}
+                  >
+                    Проверить
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )
+      )}
       {dialog.type === "review" && submission && assignment && (
         <>
           <div className="work-context">
@@ -967,8 +1213,9 @@ export default function Forms({
           Закрыть
         </button>
         {!(
-          dialog.type === "lesson-detail" &&
-          (lesson?.status === "completed" || s.user.role === "student")
+          (dialog.type === "lesson-detail" &&
+            (lesson?.status === "completed" || s.user.role === "student")) ||
+          (dialog.type === "assignment-detail" && !canEditAssignment)
         ) && (
           <button
             className="primary"

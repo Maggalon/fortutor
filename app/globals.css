@@ -3094,3 +3094,31 @@ td button {
   font-size: 0.9rem;
   line-height: 1.45;
 }
+.clickable-title {
+  cursor: pointer;
+}
+.clickable-title:hover {
+  text-decoration: underline;
+}
+.subject-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.danger-zone {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.danger-text {
+  color: var(--danger, #c62828);
+}
+.danger-button {
+  background: var(--danger, #c62828);
+  color: #fff;
+  border-color: transparent;
+}
