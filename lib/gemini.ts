@@ -2,7 +2,14 @@ import { z } from "zod";
 import { ProxyAgent } from "undici";
 import { AppError, assert } from "./security";
 import { plainReportText } from "./reports";
-import { sanitizeSvg, type PlotSpec } from "./diagrams";
+import {
+  sanitizeSvg,
+  compileMathExpr,
+  needsVisual,
+  type PlotSpec,
+  type PlotCurve,
+  type PlotPoint,
+} from "./diagrams";
 
 export type VisualMode = "auto" | "with" | "none";
 
@@ -261,13 +268,124 @@ export const homeworkTaskItemSchema = z.object({
   imageFileId: z.string().trim().max(200).optional(),
 });
 
+const toNum = (v: unknown) => {
+  const n = typeof v === "string" ? Number(v.replace(",", ".")) : v;
+  return typeof n === "number" && Number.isFinite(n) ? n : undefined;
+};
+const toStr = (v: unknown, max: number) =>
+  typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined;
+
+function cleanExpr(expr: string) {
+  return expr
+    .replace(/\$/g, "")
+    .replace(/^\s*(?:y|[a-z]\s*\(\s*[xt]\s*\))\s*=\s*/i, "")
+    .replace(/\\cdot|\\times/g, "*")
+    .replace(/\\left|\\right/g, "")
+    .replace(/\\(sin|cos|tan|tg|ctg|cot|ln|log|exp|sqrt|pi)/g, "$1")
+    .trim()
+    .slice(0, 200);
+}
+
+// Lenient normalization: repairs common model mistakes instead of silently
+// dropping the whole graph (bad bounds, "y = ..." prefixes, string numbers).
 function normalizePlot(raw: unknown): PlotSpec | undefined {
   if (!raw || typeof raw !== "object") return undefined;
-  const parsed = plotSpecSchema.safeParse(raw);
-  if (!parsed.success) return undefined;
-  const p = parsed.data;
-  if (!p.curves?.length && !p.points?.length) return undefined;
-  return p;
+  const r = raw as Record<string, unknown>;
+  let xMin = toNum(r.xMin);
+  let xMax = toNum(r.xMax);
+
+  const points: PlotPoint[] = [];
+  for (const p of (Array.isArray(r.points) ? r.points : []).slice(0, 16)) {
+    const o = (p || {}) as Record<string, unknown>;
+    const x = toNum(o.x);
+    const y = toNum(o.y);
+    if (x === undefined || y === undefined) continue;
+    const label = toStr(o.label, 40);
+    points.push(label ? { x, y, label } : { x, y });
+  }
+
+  if (xMin === undefined || xMax === undefined || xMax <= xMin) {
+    if (points.length) {
+      const xs = points.map((p) => p.x);
+      xMin = Math.min(...xs) - 1;
+      xMax = Math.max(...xs) + 1;
+    } else {
+      xMin = -5;
+      xMax = 5;
+    }
+  }
+  const lo = xMin;
+  const hi = xMax;
+
+  const curves: PlotCurve[] = [];
+  for (const c of (Array.isArray(r.curves) ? r.curves : []).slice(0, 6)) {
+    const o = (c || {}) as Record<string, unknown>;
+    const exprRaw = toStr(o.expr, 300);
+    if (!exprRaw) continue;
+    const expr = cleanExpr(exprRaw);
+    const fn = compileMathExpr(expr);
+    let finite = 0;
+    for (let i = 0; i <= 60; i++) {
+      if (Number.isFinite(fn(lo + ((hi - lo) * i) / 60))) finite++;
+    }
+    if (finite < 2) continue;
+    curves.push({
+      expr,
+      label: toStr(o.label, 80),
+      color: toStr(o.color, 20),
+      xMin: toNum(o.xMin),
+      xMax: toNum(o.xMax),
+      dashed: o.dashed === true,
+    });
+  }
+  if (!curves.length && !points.length) return undefined;
+
+  let yMin = toNum(r.yMin);
+  let yMax = toNum(r.yMax);
+  if (yMin === undefined || yMax === undefined || yMax <= yMin) {
+    const ys: number[] = points.map((p) => p.y);
+    for (const c of curves) {
+      const fn = compileMathExpr(c.expr);
+      for (let i = 0; i <= 80; i++) {
+        const y = fn(lo + ((hi - lo) * i) / 80);
+        if (Number.isFinite(y) && Math.abs(y) < 1e6) ys.push(y);
+      }
+    }
+    if (ys.length) {
+      const a = Math.min(...ys);
+      const b = Math.max(...ys);
+      const pad = Math.max(1, (b - a) * 0.1);
+      yMin = Math.floor(a - pad);
+      yMax = Math.ceil(b + pad);
+    } else {
+      yMin = -5;
+      yMax = 5;
+    }
+  }
+
+  return {
+    xMin: lo,
+    xMax: hi,
+    yMin,
+    yMax,
+    xLabel: toStr(r.xLabel, 30),
+    yLabel: toStr(r.yLabel, 30),
+    xStep: toNum(r.xStep),
+    yStep: toNum(r.yStep),
+    ...(curves.length ? { curves } : {}),
+    ...(points.length ? { points } : {}),
+  };
+}
+
+function parseVisual(
+  rec: Record<string, unknown>,
+): Pick<HomeworkTaskItem, "plot" | "diagramSvg"> {
+  const plot = normalizePlot(rec.plot);
+  if (plot) return { plot };
+  const svg = sanitizeSvg(
+    typeof rec.diagramSvg === "string" ? rec.diagramSvg : "",
+  );
+  return svg ? { diagramSvg: svg } : {};
 }
 
 export async function generateHomeworkTasks(input: {
@@ -372,7 +490,8 @@ export async function generateHomeworkTasks(input: {
   const answerKeys: string[] = [];
   let resolvedTitle = "";
   const maxBatchSize = 30;
-  const maxAttempts = Math.min(4, Math.ceil(targetCount / maxBatchSize) + 1);
+  const maxAttempts = Math.ceil(targetCount / maxBatchSize) + 3;
+  let emptyStreak = 0;
 
   for (let attempt = 0; attempt < maxAttempts && collected.length < targetCount; attempt++) {
     if (attempt > 0) await sleep(1500);
@@ -395,32 +514,41 @@ export async function generateHomeworkTasks(input: {
         : {}),
     };
 
-    const raw = await callGemini(
-      batchSystem,
-      [{ text: JSON.stringify(batchPayload) }],
-      0.4,
-      {
-        type: "OBJECT",
-        properties: {
-          title: { type: "STRING" },
-          tasks: {
-            type: "ARRAY",
-            items:
-              visuals === "none" ? { type: "STRING" } : taskItemResponseSchema,
+    let raw: string;
+    try {
+      // No maxOutputTokens cap: on "thinking" models reasoning tokens count
+      // against it and silently truncate long task lists.
+      raw = await callGemini(
+        batchSystem,
+        [{ text: JSON.stringify(batchPayload) }],
+        0.4,
+        {
+          type: "OBJECT",
+          properties: {
+            title: { type: "STRING" },
+            tasks: {
+              type: "ARRAY",
+              items:
+                visuals === "none" ? { type: "STRING" } : taskItemResponseSchema,
+            },
+            answerKey: { type: "STRING" },
           },
-          answerKey: { type: "STRING" },
+          required: ["title", "tasks", "answerKey"],
         },
-        required: ["title", "tasks", "answerKey"],
-      },
-      Math.min(32768, Math.max(8192, batchTarget * 900)),
-    );
+      );
+    } catch (e) {
+      // Keep already generated tasks instead of losing everything on a top-up failure.
+      if (collected.length > 0) break;
+      throw e;
+    }
 
     let parsed: unknown;
     try {
       parsed = JSON.parse(stripJsonFences(raw));
     } catch {
-      if (collected.length > 0) break;
-      throw new AppError("Gemini вернул некорректный JSON при генерации ДЗ", 502);
+      emptyStreak++;
+      if (emptyStreak >= 2) break;
+      continue;
     }
     const obj =
       parsed && typeof parsed === "object"
@@ -446,17 +574,9 @@ export async function generateHomeworkTasks(input: {
             .trim()
             .slice(0, 4000);
           if (clean) {
-            const plot = visuals === "none" ? undefined : normalizePlot(rec.plot);
-            const diagramSvg =
-              visuals === "none" || plot
-                ? undefined
-                : sanitizeSvg(
-                    typeof rec.diagramSvg === "string" ? rec.diagramSvg : "",
-                  ) ?? undefined;
             nextItem = {
               text: clean,
-              ...(plot ? { plot } : {}),
-              ...(diagramSvg ? { diagramSvg } : {}),
+              ...(visuals === "none" ? {} : parseVisual(rec)),
             };
           }
         }
@@ -482,7 +602,84 @@ export async function generateHomeworkTasks(input: {
             : ""
     ).trim();
     if (batchAnswerKey) answerKeys.push(batchAnswerKey);
-    if (addedInBatch === 0) break;
+    if (addedInBatch === 0) {
+      emptyStreak++;
+      if (emptyStreak >= 2) break;
+    } else emptyStreak = 0;
+  }
+
+  // Repair pass: tasks whose statement refers to a graph/figure but came back
+  // without one get a dedicated, small follow-up request just for the visuals.
+  if (visuals !== "none") {
+    const missing = collected
+      .map((item, index) => ({ item, index }))
+      .filter(
+        ({ item }) => !item.plot && !item.diagramSvg && needsVisual(item.text),
+      )
+      .slice(0, 10);
+    if (missing.length) {
+      try {
+        await sleep(1200);
+        const repairRaw = await callGemini(
+          [
+            "Ты готовишь иллюстрации к заданиям домашней работы. Условие каждого задания ссылается на график, рисунок или схему, которых нет.",
+            "Для КАЖДОГО задания из списка верни ровно одну иллюстрацию, точно соответствующую числам и функциям из условия, так чтобы задачу можно было решить по рисунку.",
+            "Графики функций и зависимостей (v(t), x(t), p(V) и т.п.) — в поле plot: xMin, xMax, yMin, yMax, xLabel, yLabel, curves: [{ expr }], points: [{ x, y, label }]. expr — только правая часть без 'y =', переменная x или t, операции + - * / ^ и sin cos tan sqrt abs ln exp. Кусочные графики задавай несколькими curves с собственными xMin/xMax.",
+            "Геометрические фигуры и физические схемы — в поле diagramSvg: валидный <svg viewBox=\"0 0 320 220\" xmlns=\"http://www.w3.org/2000/svg\">...</svg>, линии #111827, подписи font-size 12-14, без script и внешних ссылок.",
+            "В поле index укажи номер задания из входных данных.",
+          ].join("\n"),
+          [
+            {
+              text: JSON.stringify({
+                subject: input.subject,
+                topic: input.topic,
+                tasks: missing.map(({ item, index }) => ({
+                  index,
+                  text: item.text,
+                })),
+              }),
+            },
+          ],
+          0.2,
+          {
+            type: "OBJECT",
+            properties: {
+              visuals: {
+                type: "ARRAY",
+                items: {
+                  type: "OBJECT",
+                  properties: {
+                    index: { type: "INTEGER" },
+                    plot: taskItemResponseSchema.properties.plot,
+                    diagramSvg: { type: "STRING", nullable: true },
+                  },
+                  required: ["index"],
+                },
+              },
+            },
+            required: ["visuals"],
+          },
+        );
+        const repaired = JSON.parse(stripJsonFences(repairRaw)) as {
+          visuals?: unknown[];
+        };
+        for (const v of Array.isArray(repaired?.visuals) ? repaired.visuals : []) {
+          const rec = (v || {}) as Record<string, unknown>;
+          const index = toNum(rec.index);
+          if (
+            index === undefined ||
+            !missing.some((m) => m.index === index) ||
+            !collected[index]
+          )
+            continue;
+          const visual = parseVisual(rec);
+          if (visual.plot || visual.diagramSvg)
+            collected[index] = { text: collected[index].text, ...visual };
+        }
+      } catch {
+        /* Visuals are optional: keep the tasks even if the repair pass fails. */
+      }
+    }
   }
 
   const normalizedAnswerKey = answerKeys.join("\n\n").slice(0, 50000);

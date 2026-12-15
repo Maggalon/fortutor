@@ -26,6 +26,14 @@ export interface PlotSpec {
   points?: PlotPoint[];
 }
 
+// Detects task statements that explicitly refer to a picture/graph that must be shown.
+const VISUAL_REFERENCE =
+  /(по\s+график|на\s+график|график[еау]?\s+(функци|зависимост|движени|скорост|изменени)|изображ[её]н|на\s+рисунк|по\s+рисунк|рис\.\s*\d|на\s+черт[её]ж|по\s+черт[её]ж|на\s+схем|по\s+схем|показан[аоы]?\s+на|представлен[аоы]?\s+на|на\s+координатной\s+плоскост)/i;
+
+export function needsVisual(text: string) {
+  return VISUAL_REFERENCE.test(text);
+}
+
 const PALETTE = ["#1d4ed8", "#dc2626", "#059669", "#7c3aed", "#d97706"];
 
 function escapeXml(text: string) {

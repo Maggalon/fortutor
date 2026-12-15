@@ -155,6 +155,7 @@ export async function generateHomeworkDraft(
     fileName: stored.name,
     title: generated.title,
     subject: input.subject,
+    requestedCount: input.taskCount,
     tasks: generated.tasks,
     taskItems: generated.taskItems.map((item) => ({
       ...item,

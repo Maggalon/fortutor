@@ -580,3 +580,136 @@ test("math plotter evaluates expressions safely, sanitizes geometry SVG, and emb
   assert.equal(validateFile(pdf, "application/pdf"), true);
   assert.ok(pdf.length > 3000);
 });
+
+test("generateHomeworkTasks tops up missing count, repairs missing visuals, and normalizes messy plot expressions", async () => {
+  const { generateHomeworkTasks } = await import("../lib/gemini");
+  const { needsVisual } = await import("../lib/diagrams");
+
+  assert.equal(needsVisual("По графику функции найдите нули."), true);
+  assert.equal(needsVisual("Решите уравнение $x^2 - 4 = 0$."), false);
+
+  const prevKey = process.env.GEMINI_API_KEY;
+  const prevFetch = globalThis.fetch;
+  process.env.GEMINI_API_KEY = "test-key";
+
+  let call = 0;
+  globalThis.fetch = (async () => {
+    call++;
+    if (call === 1) {
+      // First batch returns only 2 out of 4 tasks, one referencing a graph without plot,
+      // and one with a messy "y = ..." plot expression and missing y-bounds.
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      title: "Линейная и квадратичная функции",
+                      tasks: [
+                        {
+                          text: "По графику функции определите значение $f(2)$.",
+                          plot: null,
+                          diagramSvg: null,
+                        },
+                        {
+                          text: "Найдите вершину параболы.",
+                          plot: {
+                            xMin: -3,
+                            xMax: 3,
+                            curves: [{ expr: "y = x^2 - 2\\cdot x" }],
+                          },
+                        },
+                      ],
+                      answerKey: "1) 5; 2) (1; -1)",
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    if (call === 2) {
+      // Top-up batch returns remaining 2 tasks
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      title: "Линейная и квадратичная функции",
+                      tasks: [
+                        { text: "Решите уравнение $2x + 3 = 7$." },
+                        { text: "Решите уравнение $x^2 - 9 = 0$." },
+                      ],
+                      answerKey: "3) 2; 4) ±3",
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    // Call 3: visual repair pass for task index 0
+    return new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    visuals: [
+                      {
+                        index: 0,
+                        plot: {
+                          xMin: -2,
+                          xMax: 5,
+                          yMin: -1,
+                          yMax: 7,
+                          curves: [{ expr: "2*x + 1" }],
+                        },
+                      },
+                    ],
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  }) as typeof fetch;
+
+  try {
+    const res = await generateHomeworkTasks({
+      topic: "Функции",
+      subject: "Математика",
+      studentName: "Иван",
+      grade: "9 класс",
+      note: "",
+      taskCount: 4,
+      visuals: "auto",
+    });
+    assert.equal(res.taskItems.length, 4);
+    assert.ok(res.taskItems[0]!.plot, "Repair pass should attach missing plot");
+    assert.equal(res.taskItems[0]!.plot!.curves![0]!.expr, "2*x + 1");
+    assert.ok(res.taskItems[1]!.plot, "Messy plot expr should be repaired");
+    assert.equal(res.taskItems[1]!.plot!.curves![0]!.expr, "x^2 - 2* x");
+    assert.ok(res.taskItems[1]!.plot!.yMax > res.taskItems[1]!.plot!.yMin);
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevKey;
+  }
+});

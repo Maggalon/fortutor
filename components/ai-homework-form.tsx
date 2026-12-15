@@ -10,6 +10,7 @@ import {
 } from "@phosphor-icons/react";
 import type { Snapshot } from "@/lib/types";
 import type { PlotSpec } from "@/lib/diagrams";
+import { needsVisual } from "@/lib/diagrams";
 import { Field } from "./ui";
 import type { Mutate } from "./forms";
 
@@ -28,6 +29,7 @@ interface GeneratedDraft {
   fileName: string;
   title: string;
   subject: string;
+  requestedCount?: number;
   tasks: string[];
   taskItems: DraftTaskItem[];
   answerKey: string;
@@ -419,6 +421,13 @@ export default function AiHomeworkForm({
                 Открыть PDF
               </a>
             </div>
+            {draft.requestedCount &&
+              draft.taskItems.length < draft.requestedCount && (
+                <p className="notice">
+                  ИИ сформировал {draft.taskItems.length} из {draft.requestedCount}{" "}
+                  заданий. Нажмите «Перегенерировать» или отправьте как есть.
+                </p>
+              )}
             <ol className="ai-task-preview">
               {draft.taskItems.map((item, i) => {
                 const hasVisual = !!(
@@ -430,6 +439,12 @@ export default function AiHomeworkForm({
                 return (
                   <li key={i} className="ai-task-preview-item">
                     <div>{item.text}</div>
+                    {!hasVisual && needsVisual(item.text) && (
+                      <p className="form-error">
+                        В условии упоминается рисунок/график, но ИИ его не
+                        построил. Добавьте свой рисунок или перегенерируйте.
+                      </p>
+                    )}
                     {item.imageFileId ? (
                       <div className="ai-visual-box">
                         <img
