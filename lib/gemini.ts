@@ -344,8 +344,6 @@ export async function generateHomeworkTasks(input: {
           title: { type: "STRING" },
           tasks: {
             type: "ARRAY",
-            minItems: batchTarget,
-            maxItems: batchTarget,
             items:
               visuals === "none" ? { type: "STRING" } : taskItemResponseSchema,
           },
