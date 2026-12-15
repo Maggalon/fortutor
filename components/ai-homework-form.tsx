@@ -5,10 +5,23 @@ import {
   ArrowClockwise,
   Sparkle,
   FilePdf,
+  Image as ImageIcon,
+  Trash,
 } from "@phosphor-icons/react";
 import type { Snapshot } from "@/lib/types";
+import type { PlotSpec } from "@/lib/diagrams";
 import { Field } from "./ui";
 import type { Mutate } from "./forms";
+
+type VisualMode = "auto" | "with" | "none";
+
+interface DraftTaskItem {
+  text: string;
+  plot?: PlotSpec;
+  diagramSvg?: string;
+  imageFileId?: string;
+  previewSvg?: string;
+}
 
 interface GeneratedDraft {
   fileId: string;
@@ -16,6 +29,7 @@ interface GeneratedDraft {
   title: string;
   subject: string;
   tasks: string[];
+  taskItems: DraftTaskItem[];
   answerKey: string;
   suggestedDeadline: string;
   lessonId?: string;
@@ -36,6 +50,44 @@ const splitSubjects = (raw?: string) =>
     .map((x) => x.trim())
     .filter(Boolean);
 
+async function uploadImageFile(file: File, demo: boolean) {
+  if (!["image/png", "image/jpeg"].includes(file.type)) {
+    throw new Error("Выберите изображение PNG или JPG");
+  }
+  if (file.size > 20 * 1024 * 1024) {
+    throw new Error("Файл должен быть не больше 20 МБ");
+  }
+  if (demo) {
+    const fd = new FormData();
+    fd.append("file", file);
+    const r = await fetch("/api/files", { method: "POST", body: fd });
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.error || "Не удалось загрузить файл");
+    return data as { id: string; name: string };
+  }
+  const r = await fetch("/api/files/presign", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: file.name, mime: file.type, size: file.size }),
+  });
+  const start = await r.json();
+  if (!r.ok) throw new Error(start.error || "Не удалось начать загрузку");
+  const put = await fetch(start.url, {
+    method: "PUT",
+    headers: { "Content-Type": file.type },
+    body: file,
+  });
+  if (!put.ok) throw new Error("Не удалось загрузить файл в S3. Проверьте CORS.");
+  const finish = await fetch("/api/files/complete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: start.id }),
+  });
+  const data = await finish.json();
+  if (!finish.ok) throw new Error(data.error || "Не удалось подтвердить файл");
+  return data as { id: string; name: string };
+}
+
 export default function AiHomeworkForm({
   s,
   mutate,
@@ -52,6 +104,7 @@ export default function AiHomeworkForm({
   );
   const [topic, setTopic] = useState("");
   const [taskCount, setTaskCount] = useState(5);
+  const [visuals, setVisuals] = useState<VisualMode>("auto");
   const [extraInstructions, setExtraInstructions] = useState("");
   const [draft, setDraft] = useState<GeneratedDraft | null>(null);
   const [deadline, setDeadline] = useState("");
@@ -61,6 +114,7 @@ export default function AiHomeworkForm({
   );
   const [aiCheckEnabled, setAiCheckEnabled] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [rebuilding, setRebuilding] = useState(false);
   const [error, setError] = useState("");
 
   const subjectSuggestions = useMemo(() => {
@@ -106,6 +160,7 @@ export default function AiHomeworkForm({
           subject: subject.trim(),
           topic: topic.trim(),
           taskCount,
+          visuals,
           extraInstructions: extraInstructions.trim(),
         }),
       });
@@ -123,6 +178,65 @@ export default function AiHomeworkForm({
       setError((e as Error).message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function rebuildWithItems(nextItems: DraftTaskItem[]) {
+    if (!draft) return;
+    setRebuilding(true);
+    setError("");
+    try {
+      const response = await fetch("/api/homework/render-pdf", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: draft.title,
+          subject: draft.subject,
+          taskItems: nextItems.map(({ previewSvg: _, ...rest }) => rest),
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        const msg = [data.error, ...(data.details || [])]
+          .filter(Boolean)
+          .join(". ");
+        throw new Error(msg || "Не удалось пересобрать PDF");
+      }
+      setDraft({
+        ...draft,
+        fileId: data.fileId,
+        fileName: data.fileName,
+        taskItems: nextItems,
+        tasks: nextItems.map((x) => x.text),
+      });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setRebuilding(false);
+    }
+  }
+
+  async function removeVisual(index: number) {
+    if (!draft) return;
+    const nextItems = draft.taskItems.map((item, i) =>
+      i === index ? { text: item.text } : item,
+    );
+    await rebuildWithItems(nextItems);
+  }
+
+  async function attachCustomImage(index: number, file: File | null) {
+    if (!draft || !file) return;
+    setRebuilding(true);
+    setError("");
+    try {
+      const uploaded = await uploadImageFile(file, s.demo);
+      const nextItems = draft.taskItems.map((item, i) =>
+        i === index ? { text: item.text, imageFileId: uploaded.id } : item,
+      );
+      await rebuildWithItems(nextItems);
+    } catch (e) {
+      setError((e as Error).message);
+      setRebuilding(false);
     }
   }
 
@@ -181,7 +295,7 @@ export default function AiHomeworkForm({
         <Field label="Ученик">
           <select
             value={studentId}
-            disabled={busy}
+            disabled={busy || rebuilding}
             onChange={(e) => handleStudentChange(e.target.value)}
           >
             {s.students.map((st) => (
@@ -195,7 +309,7 @@ export default function AiHomeworkForm({
         <Field label="Предмет">
           <input
             value={subject}
-            disabled={busy}
+            disabled={busy || rebuilding}
             onChange={(e) => setSubject(e.target.value)}
             list="ai-hw-subjects"
             placeholder="Математика, Физика…"
@@ -225,7 +339,7 @@ export default function AiHomeworkForm({
       <Field label="Тема урока">
         <input
           value={topic}
-          disabled={busy}
+          disabled={busy || rebuilding}
           onChange={(e) => setTopic(e.target.value)}
           placeholder="Например: Производная сложной функции или Закон Ома"
           required
@@ -237,19 +351,30 @@ export default function AiHomeworkForm({
             type="number"
             min={1}
             value={taskCount}
-            disabled={busy}
+            disabled={busy || rebuilding}
             onChange={(e) => setTaskCount(Number(e.target.value) || 5)}
           />
         </Field>
-        <Field label="Дополнительные пожелания (необязательно)">
-          <input
-            value={extraInstructions}
-            disabled={busy}
-            onChange={(e) => setExtraInstructions(e.target.value)}
-            placeholder="Уровень сложности, формат задач…"
-          />
+        <Field label="Графики и чертежи">
+          <select
+            value={visuals}
+            disabled={busy || rebuilding}
+            onChange={(e) => setVisuals(e.target.value as VisualMode)}
+          >
+            <option value="auto">Авто (где уместно)</option>
+            <option value="with">С графиками и чертежами</option>
+            <option value="none">Без рисунков</option>
+          </select>
         </Field>
       </div>
+      <Field label="Дополнительные пожелания (необязательно)">
+        <input
+          value={extraInstructions}
+          disabled={busy || rebuilding}
+          onChange={(e) => setExtraInstructions(e.target.value)}
+          placeholder="Уровень сложности, формат задач…"
+        />
+      </Field>
 
       {!draft ? (
         <>
@@ -280,8 +405,8 @@ export default function AiHomeworkForm({
               <div>
                 <strong>{draft.title}</strong>
                 <p className="muted">
-                  Сформировано заданий: {draft.tasks.length} · только условия с
-                  LaTeX
+                  Заданий: {draft.taskItems.length}
+                  {rebuilding ? " · пересборка PDF…" : " · только условия с LaTeX"}
                 </p>
               </div>
               <a
@@ -295,14 +420,64 @@ export default function AiHomeworkForm({
               </a>
             </div>
             <ol className="ai-task-preview">
-              {draft.tasks.map((t, i) => (
-                <li key={i}>{t}</li>
-              ))}
+              {draft.taskItems.map((item, i) => {
+                const hasVisual = !!(
+                  item.previewSvg ||
+                  item.plot ||
+                  item.diagramSvg ||
+                  item.imageFileId
+                );
+                return (
+                  <li key={i} className="ai-task-preview-item">
+                    <div>{item.text}</div>
+                    {item.imageFileId ? (
+                      <div className="ai-visual-box">
+                        <img
+                          src={`/api/files/${item.imageFileId}`}
+                          alt={`Рисунок к заданию ${i + 1}`}
+                        />
+                      </div>
+                    ) : item.previewSvg ? (
+                      <div
+                        className="ai-visual-box"
+                        dangerouslySetInnerHTML={{ __html: item.previewSvg }}
+                      />
+                    ) : null}
+                    <div className="ai-visual-tools">
+                      <label className="text-button ai-upload-trigger">
+                        <ImageIcon size={14} />
+                        {hasVisual ? "Заменить рисунок" : "Добавить рисунок"}
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg"
+                          disabled={busy || rebuilding}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0] || null;
+                            e.currentTarget.value = "";
+                            void attachCustomImage(i, f);
+                          }}
+                        />
+                      </label>
+                      {hasVisual && (
+                        <button
+                          type="button"
+                          className="text-button danger-text"
+                          disabled={busy || rebuilding}
+                          onClick={() => void removeVisual(i)}
+                        >
+                          <Trash size={14} />
+                          Убрать рисунок
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
             </ol>
             <button
               type="button"
               className="text-button"
-              disabled={busy}
+              disabled={busy || rebuilding}
               onClick={() => void generate()}
             >
               <ArrowClockwise size={14} />
@@ -364,8 +539,12 @@ export default function AiHomeworkForm({
             <button type="button" onClick={onClose}>
               Отмена
             </button>
-            <button className="primary" disabled={busy}>
-              {busy ? "Отправка…" : "Отправить ученику"}
+            <button className="primary" disabled={busy || rebuilding}>
+              {busy
+                ? "Отправка…"
+                : rebuilding
+                  ? "Сборка PDF…"
+                  : "Отправить ученику"}
               <ArrowRight size={16} />
             </button>
           </div>

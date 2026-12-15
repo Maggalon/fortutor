@@ -7,13 +7,23 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import katex from "katex";
 import { AppError, assert, validateFile } from "./security";
+import { renderPlotSvg, sanitizeSvg, type PlotSpec } from "./diagrams";
 
 const execFileAsync = promisify(execFile);
+
+export type HomeworkPdfTask =
+  | string
+  | {
+      text: string;
+      plot?: PlotSpec;
+      diagramSvg?: string;
+      imageDataUrl?: string;
+    };
 
 export interface HomeworkPdfInput {
   title: string;
   subject: string;
-  tasks: string[];
+  tasks: HomeworkPdfTask[];
 }
 
 function escapeHtml(text: string) {
@@ -94,13 +104,34 @@ export function buildHomeworkHtml(input: HomeworkPdfInput): string {
     .join("\n");
 
   const itemsHtml = input.tasks
-    .map(
-      (task, index) => `
+    .map((rawTask, index) => {
+      const task = typeof rawTask === "string" ? { text: rawTask } : rawTask;
+      let visualHtml = "";
+      if (
+        task.imageDataUrl &&
+        /^data:image\/(png|jpeg);base64,[a-zA-Z0-9+/=]+$/.test(
+          task.imageDataUrl,
+        )
+      ) {
+        visualHtml = `<div class="task-visual"><img src="${task.imageDataUrl}" alt="" /></div>`;
+      } else if (task.plot) {
+        const plotSvg = renderPlotSvg(task.plot)
+          .replaceAll("plot-area", `plot-area-${index}`)
+          .replaceAll("axis-arrow", `axis-arrow-${index}`);
+        visualHtml = `<div class="task-visual">${plotSvg}</div>`;
+      } else if (task.diagramSvg) {
+        const clean = sanitizeSvg(task.diagramSvg);
+        if (clean) visualHtml = `<div class="task-visual">${clean}</div>`;
+      }
+      return `
       <li class="task-item">
         <span class="task-num">${index + 1}.</span>
-        <div class="task-body">${renderLatexToHtml(task)}</div>
-      </li>`,
-    )
+        <div class="task-body">
+          <div class="task-text">${renderLatexToHtml(task.text)}</div>
+          ${visualHtml}
+        </div>
+      </li>`;
+    })
     .join("\n");
 
   return `<!doctype html>
@@ -148,6 +179,17 @@ export function buildHomeworkHtml(input: HomeworkPdfInput): string {
     .task-body {
       flex: 1;
       overflow-wrap: break-word;
+    }
+    .task-visual {
+      margin-top: 10pt;
+      display: flex;
+      justify-content: center;
+    }
+    .task-visual img {
+      max-width: 100%;
+      max-height: 220pt;
+      height: auto;
+      display: block;
     }
     .katex-display {
       margin: 8pt 0;

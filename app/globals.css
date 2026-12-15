@@ -3122,3 +3122,42 @@ td button {
   color: #fff;
   border-color: transparent;
 }
+.ai-task-preview-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ai-visual-box {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  display: flex;
+  justify-content: center;
+}
+.ai-visual-box img {
+  max-width: 100%;
+  max-height: 180px;
+  height: auto;
+  display: block;
+}
+.ai-visual-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.ai-upload-trigger {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+.ai-upload-trigger input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}

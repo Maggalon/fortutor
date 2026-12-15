@@ -30,12 +30,13 @@ import {
 } from "@/lib/storage";
 import {
   generateHomeworkDraft,
+  rebuildHomeworkPdf,
   runAiHomeworkCheck,
   checkHomeworkSchema,
 } from "@/lib/homework-ai";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 90;
+export const maxDuration = 120;
 type Context = { params: Promise<{ path: string[] }> };
 function failure(e: unknown) {
   if (e instanceof ZodError)
@@ -289,6 +290,24 @@ export async function POST(req: NextRequest, ctx: Context) {
         return u;
       });
       return Response.json(await generateHomeworkDraft(u, input));
+    }
+    if (p === "homework/render-pdf") {
+      const input = await json(req);
+      const u = await userTransaction(raw, (d, u) => {
+        assert(
+          u.role === "teacher",
+          "Сборка PDF доступна только преподавателю",
+          403,
+        );
+        assertSubscription(d, u.tutorId);
+        assert(
+          limit(d, `homework-render:${u.id}`, 30, 5, u.tutorId),
+          "Слишком много пересборок PDF подряд. Подождите пару минут.",
+          429,
+        );
+        return u;
+      });
+      return Response.json(await rebuildHomeworkPdf(u, input));
     }
     if (p === "homework/check") {
       const input = checkHomeworkSchema.parse(await json(req));

@@ -2,6 +2,16 @@ import { z } from "zod";
 import { ProxyAgent } from "undici";
 import { AppError, assert } from "./security";
 import { plainReportText } from "./reports";
+import { sanitizeSvg, type PlotSpec } from "./diagrams";
+
+export type VisualMode = "auto" | "with" | "none";
+
+export interface HomeworkTaskItem {
+  text: string;
+  plot?: PlotSpec;
+  diagramSvg?: string;
+  imageFileId?: string;
+}
 
 const DEFAULT_MODEL = "gemini-3.5-flash-lite";
 const DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com";
@@ -42,6 +52,7 @@ function geminiProxyAgent() {
 export interface GeneratedHomework {
   title: string;
   tasks: string[];
+  taskItems: HomeworkTaskItem[];
   answerKey: string;
 }
 
@@ -81,6 +92,7 @@ async function callGemini(
   >,
   temperature = 0.3,
   responseSchema?: Record<string, unknown>,
+  maxOutputTokens?: number,
 ): Promise<string> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   assert(apiKey, "Gemini API не подключен (задайте GEMINI_API_KEY)", 503);
@@ -94,6 +106,7 @@ async function callGemini(
     responseMimeType: "application/json",
   };
   if (responseSchema) generationConfig.responseSchema = responseSchema;
+  if (maxOutputTokens) generationConfig.maxOutputTokens = maxOutputTokens;
 
   const agent = geminiProxyAgent();
   const options: RequestInit & { dispatcher?: ProxyAgent } = {
@@ -150,6 +163,54 @@ async function callGemini(
   return raw;
 }
 
+const plotCurveSchema = z.object({
+  expr: z.string().trim().min(1).max(200),
+  label: z.string().trim().max(80).optional(),
+  color: z.string().trim().max(20).optional(),
+  xMin: z.number().finite().optional(),
+  xMax: z.number().finite().optional(),
+  dashed: z.boolean().optional(),
+});
+
+const plotPointSchema = z.object({
+  x: z.number().finite(),
+  y: z.number().finite(),
+  label: z.string().trim().max(40).optional(),
+});
+
+export const plotSpecSchema = z
+  .object({
+    xMin: z.number().finite(),
+    xMax: z.number().finite(),
+    yMin: z.number().finite(),
+    yMax: z.number().finite(),
+    xLabel: z.string().trim().max(30).optional(),
+    yLabel: z.string().trim().max(30).optional(),
+    xStep: z.number().positive().finite().optional(),
+    yStep: z.number().positive().finite().optional(),
+    curves: z.array(plotCurveSchema).max(6).optional(),
+    points: z.array(plotPointSchema).max(16).optional(),
+  })
+  .refine((p) => p.xMax > p.xMin && p.yMax > p.yMin, {
+    message: "Некорректные границы графика",
+  });
+
+export const homeworkTaskItemSchema = z.object({
+  text: z.string().trim().min(1).max(4000),
+  plot: plotSpecSchema.optional(),
+  diagramSvg: z.string().max(40000).optional(),
+  imageFileId: z.string().trim().max(200).optional(),
+});
+
+function normalizePlot(raw: unknown): PlotSpec | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const parsed = plotSpecSchema.safeParse(raw);
+  if (!parsed.success) return undefined;
+  const p = parsed.data;
+  if (!p.curves?.length && !p.points?.length) return undefined;
+  return p;
+}
+
 export async function generateHomeworkTasks(input: {
   topic: string;
   subject: string;
@@ -158,16 +219,32 @@ export async function generateHomeworkTasks(input: {
   note: string;
   taskCount: number;
   extraInstructions?: string;
+  visuals?: VisualMode;
 }): Promise<GeneratedHomework> {
+  const visuals: VisualMode = input.visuals || "auto";
+  const visualRules =
+    visuals === "none"
+      ? "5. Не добавляй графики и чертежи — только текст и формулы."
+      : [
+          visuals === "with"
+            ? "5. В заданиях, где это подходит по теме, обязательно добавляй график (plot) или геометрический/физический чертеж (diagramSvg)."
+            : "5. Добавляй график (plot) или чертеж (diagramSvg) ТОЛЬКО к тем заданиям, где они реально нужны для условия (чтение графика функции/производной, графики v(t)/x(t)/p(V), геометрические фигуры, физические схемы). Для обычных уравнений и вычислений НЕ добавляй plot и diagramSvg.",
+          "6. Для математических и физических графиков используй поле plot (НЕ diagramSvg): xMin, xMax, yMin, yMax, xLabel, yLabel, curves: [{ expr: 'x^2 - 4*x + 3', label: 'y = x^2 - 4x + 3' }], points: [{ x, y, label }]. В expr используй стандартную запись: x, +, -, *, /, ^, sin(x), cos(x), tan(x), sqrt(x), abs(x), ln(x), exp(x).",
+          "7. Для геометрических чертежей (треугольники, окружности, углы, векторы) и физических схем используй поле diagramSvg: чистый валидный <svg viewBox=\"0 0 320 220\" xmlns=\"http://www.w3.org/2000/svg\">...</svg> с темными линиями (#111827), понятными подписями вершин/размеров (font-size 12-14), без <script> и внешних ссылок.",
+        ].join("\n");
+
   const system = [
     "Ты опытный преподаватель-репетитор. Составь домашнее задание на русском языке строго по указанной теме и уровню ученика.",
     "Верни ТОЛЬКО валидный JSON вида:",
-    '{"title": "Краткое название темы", "tasks": ["Формулировка задачи 1", "Формулировка задачи 2"], "answerKey": "Краткие ответы и ключевые шаги для преподавателя"}',
+    visuals === "none"
+      ? '{"title": "Краткое название темы", "tasks": ["Формулировка задачи 1", "Формулировка задачи 2"], "answerKey": "Краткие ответы и ключевые шаги для преподавателя"}'
+      : '{"title": "Краткое название темы", "tasks": [{"text": "Формулировка задачи 1", "plot": null, "diagramSvg": null}], "answerKey": "Краткие ответы и ключевые шаги для преподавателя"}',
     "СТРОГИЕ ПРАВИЛА для массива tasks:",
-    "1. В массиве tasks должны быть ТОЛЬКО сами условия заданий — никаких приветствий, вступлений, советов, подсказок, ответов, решений, пожеланий удачи или нумерации в начале строки (нумерация добавляется автоматически).",
+    "1. В tasks должны быть ТОЛЬКО сами условия заданий — никаких приветствий, вступлений, советов, подсказок, ответов, решений, пожеланий удачи или нумерации в начале строки (нумерация добавляется автоматически).",
     "2. Все математические и физические формулы, переменные, дроби, степени, корни, векторы, греческие буквы и единицы измерения оформляй в LaTeX: $...$ для строчных формул и $$...$$ для выносных формул. В JSON экранируй обратный слеш как \\\\.",
     "3. Задания должны быть корректными, однозначными и соответствовать классу/уровню ученика.",
     "4. В поле answerKey кратко укажи правильные ответы и основные шаги решения для каждого задания (это поле ученику не показывается и используется только для последующей проверки).",
+    visualRules,
   ].join("\n");
 
   const payload = {
@@ -179,66 +256,182 @@ export async function generateHomeworkTasks(input: {
     extraInstructions: input.extraInstructions || "нет",
   };
 
-  const raw = await callGemini(
-    system,
-    [{ text: JSON.stringify(payload) }],
-    0.4,
-    {
-      type: "OBJECT",
-      properties: {
-        title: { type: "STRING" },
-        tasks: { type: "ARRAY", items: { type: "STRING" } },
-        answerKey: { type: "STRING" },
+  const taskItemResponseSchema = {
+    type: "OBJECT",
+    properties: {
+      text: { type: "STRING" },
+      plot: {
+        type: "OBJECT",
+        nullable: true,
+        properties: {
+          xMin: { type: "NUMBER" },
+          xMax: { type: "NUMBER" },
+          yMin: { type: "NUMBER" },
+          yMax: { type: "NUMBER" },
+          xLabel: { type: "STRING" },
+          yLabel: { type: "STRING" },
+          xStep: { type: "NUMBER" },
+          yStep: { type: "NUMBER" },
+          curves: {
+            type: "ARRAY",
+            items: {
+              type: "OBJECT",
+              properties: {
+                expr: { type: "STRING" },
+                label: { type: "STRING" },
+                color: { type: "STRING" },
+                xMin: { type: "NUMBER" },
+                xMax: { type: "NUMBER" },
+                dashed: { type: "BOOLEAN" },
+              },
+              required: ["expr"],
+            },
+          },
+          points: {
+            type: "ARRAY",
+            items: {
+              type: "OBJECT",
+              properties: {
+                x: { type: "NUMBER" },
+                y: { type: "NUMBER" },
+                label: { type: "STRING" },
+              },
+              required: ["x", "y"],
+            },
+          },
+        },
+        required: ["xMin", "xMax", "yMin", "yMax"],
       },
-      required: ["title", "tasks", "answerKey"],
+      diagramSvg: { type: "STRING", nullable: true },
     },
-  );
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stripJsonFences(raw));
-  } catch {
-    throw new AppError("Gemini вернул некорректный JSON при генерации ДЗ", 502);
-  }
-  const obj =
-    parsed && typeof parsed === "object"
-      ? (parsed as Record<string, unknown>)
-      : {};
-  const rawTasks = Array.isArray(obj.tasks) ? obj.tasks : [];
-  const normalizedTasks = rawTasks
-    .map((item) => {
-      if (typeof item === "string") return item.trim();
-      if (item && typeof item === "object") {
+    required: ["text"],
+  };
+
+  const targetCount = Math.max(1, Math.floor(input.taskCount));
+  const collected: HomeworkTaskItem[] = [];
+  const seen = new Set<string>();
+  const answerKeys: string[] = [];
+  let resolvedTitle = "";
+  const maxAttempts = Math.min(12, Math.ceil(targetCount / 10) + 3);
+
+  for (let attempt = 0; attempt < maxAttempts && collected.length < targetCount; attempt++) {
+    const remaining = targetCount - collected.length;
+    const batchTarget = Math.min(remaining, 15);
+    const batchSystem = [
+      system,
+      `ОБЯЗАТЕЛЬНО: массив tasks в ответе ДОЛЖЕН содержать РОВНО ${batchTarget} заданий — не меньше и не больше.`,
+    ].join("\n");
+
+    const batchPayload = {
+      ...payload,
+      taskCount: batchTarget,
+      instruction: `Сгенерируй ровно ${batchTarget} уникальных заданий по теме «${input.topic}».`,
+      ...(collected.length
+        ? {
+            alreadyGeneratedDoNotRepeat: collected.map((x) => x.text),
+            numberingStartsFrom: collected.length + 1,
+          }
+        : {}),
+    };
+
+    const raw = await callGemini(
+      batchSystem,
+      [{ text: JSON.stringify(batchPayload) }],
+      0.4,
+      {
+        type: "OBJECT",
+        properties: {
+          title: { type: "STRING" },
+          tasks: {
+            type: "ARRAY",
+            minItems: batchTarget,
+            maxItems: batchTarget,
+            items:
+              visuals === "none" ? { type: "STRING" } : taskItemResponseSchema,
+          },
+          answerKey: { type: "STRING" },
+        },
+        required: ["title", "tasks", "answerKey"],
+      },
+      Math.min(32768, Math.max(8192, batchTarget * 900)),
+    );
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(stripJsonFences(raw));
+    } catch {
+      if (collected.length > 0) break;
+      throw new AppError("Gemini вернул некорректный JSON при генерации ДЗ", 502);
+    }
+    const obj =
+      parsed && typeof parsed === "object"
+        ? (parsed as Record<string, unknown>)
+        : {};
+    if (!resolvedTitle && typeof obj.title === "string" && obj.title.trim()) {
+      resolvedTitle = obj.title.trim().slice(0, 200);
+    }
+    const rawTasks = Array.isArray(obj.tasks) ? obj.tasks : [];
+    let addedInBatch = 0;
+    for (const item of rawTasks) {
+      if (collected.length >= targetCount) break;
+      let nextItem: HomeworkTaskItem | null = null;
+      if (typeof item === "string") {
+        const clean = item.replace(/^\s*\d+[.)]\s+/, "").trim().slice(0, 4000);
+        if (clean) nextItem = { text: clean };
+      } else if (item && typeof item === "object") {
         const rec = item as Record<string, unknown>;
         const candidate = rec.text ?? rec.task ?? rec.problem ?? rec.question;
-        if (typeof candidate === "string") return candidate.trim();
+        if (typeof candidate === "string") {
+          const clean = candidate
+            .replace(/^\s*\d+[.)]\s+/, "")
+            .trim()
+            .slice(0, 4000);
+          if (clean) {
+            const plot = visuals === "none" ? undefined : normalizePlot(rec.plot);
+            const diagramSvg =
+              visuals === "none" || plot
+                ? undefined
+                : sanitizeSvg(
+                    typeof rec.diagramSvg === "string" ? rec.diagramSvg : "",
+                  ) ?? undefined;
+            nextItem = {
+              text: clean,
+              ...(plot ? { plot } : {}),
+              ...(diagramSvg ? { diagramSvg } : {}),
+            };
+          }
+        }
       }
-      return "";
-    })
-    .filter(Boolean)
-    .map((t) => t.slice(0, 4000));
-  const rawAnswerKey = obj.answerKey;
-  const normalizedAnswerKey = (
-    typeof rawAnswerKey === "string"
-      ? rawAnswerKey
-      : Array.isArray(rawAnswerKey)
+      if (!nextItem) continue;
+      const key = nextItem.text.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      collected.push(nextItem);
+      addedInBatch++;
+    }
+
+    const rawAnswerKey = obj.answerKey;
+    const batchAnswerKey = (
+      typeof rawAnswerKey === "string"
         ? rawAnswerKey
-            .map((x) => (typeof x === "string" ? x : JSON.stringify(x)))
-            .join("\n")
-        : rawAnswerKey && typeof rawAnswerKey === "object"
-          ? JSON.stringify(rawAnswerKey, null, 2)
-          : ""
-  )
-    .trim()
-    .slice(0, 50000);
-  const normalizedTitle = (
-    typeof obj.title === "string" && obj.title.trim()
-      ? obj.title.trim()
-      : input.topic.trim()
-  ).slice(0, 200);
+        : Array.isArray(rawAnswerKey)
+          ? rawAnswerKey
+              .map((x) => (typeof x === "string" ? x : JSON.stringify(x)))
+              .join("\n")
+          : rawAnswerKey && typeof rawAnswerKey === "object"
+            ? JSON.stringify(rawAnswerKey, null, 2)
+            : ""
+    ).trim();
+    if (batchAnswerKey) answerKeys.push(batchAnswerKey);
+    if (addedInBatch === 0) break;
+  }
+
+  const normalizedAnswerKey = answerKeys.join("\n\n").slice(0, 50000);
+  const normalizedTitle = (resolvedTitle || input.topic.trim()).slice(0, 200);
 
   const check = generatedSchema.safeParse({
     title: normalizedTitle,
-    tasks: normalizedTasks,
+    tasks: collected.map((x) => x.text),
     answerKey: normalizedAnswerKey,
   });
   if (!check.success) {
@@ -249,7 +442,8 @@ export async function generateHomeworkTasks(input: {
   }
   return {
     title: check.data.title,
-    tasks: check.data.tasks.map((t) => t.replace(/^\s*\d+[.)]\s+/, "").trim()),
+    tasks: check.data.tasks,
+    taskItems: collected,
     answerKey: check.data.answerKey,
   };
 }

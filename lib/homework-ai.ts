@@ -8,8 +8,11 @@ import {
   generateHomeworkTasks,
   checkHomeworkSubmission,
   geminiConfigured,
+  homeworkTaskItemSchema,
+  type HomeworkTaskItem,
 } from "./gemini";
-import { renderHomeworkPdf } from "./pdf";
+import { renderPlotSvg } from "./diagrams";
+import { renderHomeworkPdf, type HomeworkPdfTask } from "./pdf";
 import type { Account, AiReview, Lesson, StoredFile } from "./types";
 
 export const generateHomeworkSchema = z.object({
@@ -18,6 +21,13 @@ export const generateHomeworkSchema = z.object({
   topic: z.string().trim().min(1).max(300),
   taskCount: z.coerce.number().int().min(1).default(5),
   extraInstructions: z.string().trim().max(1500).optional().default(""),
+  visuals: z.enum(["auto", "with", "none"]).optional().default("auto"),
+});
+
+export const rebuildPdfSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  subject: z.string().trim().min(1).max(200),
+  taskItems: z.array(homeworkTaskItemSchema).min(1),
 });
 
 export const checkHomeworkSchema = z.object({
@@ -114,12 +124,13 @@ export async function generateHomeworkDraft(
     note: prep.student.note,
     taskCount: input.taskCount,
     extraInstructions: input.extraInstructions,
+    visuals: input.visuals,
   });
 
   const pdfBytes = await renderHomeworkPdf({
     title: generated.title,
     subject: input.subject,
-    tasks: generated.tasks,
+    tasks: generated.taskItems,
   });
 
   const fileName = safePdfFilename(input.subject, generated.title);
@@ -145,11 +156,94 @@ export async function generateHomeworkDraft(
     title: generated.title,
     subject: input.subject,
     tasks: generated.tasks,
+    taskItems: generated.taskItems.map((item) => ({
+      ...item,
+      previewSvg: item.plot ? renderPlotSvg(item.plot) : item.diagramSvg,
+    })),
     answerKey: generated.answerKey,
     suggestedDeadline,
     lessonId: prep.matchedLesson?.id,
     lessonStart: prep.matchedLesson?.start,
     lessonSubject: prep.matchedLesson?.subject,
+  };
+}
+
+export async function rebuildHomeworkPdf(
+  teacher: Account,
+  rawInput: unknown,
+) {
+  assert(
+    teacher.role === "teacher",
+    "Сборка PDF доступна только преподавателю",
+    403,
+  );
+  const input = rebuildPdfSchema.parse(rawInput);
+
+  const imageFileIds = Array.from(
+    new Set(
+      input.taskItems
+        .map((x) => x.imageFileId)
+        .filter((x): x is string => Boolean(x)),
+    ),
+  );
+
+  const imageFiles = imageFileIds.length
+    ? await transaction((d) => {
+        assertSubscription(d, teacher.tutorId);
+        return imageFileIds.map((fid) => {
+          const f = d.files.find(
+            (x) => x.id === fid && x.tutorId === teacher.tutorId && !x.pending,
+          );
+          assert(f, "Файл рисунка не найден", 404);
+          assert(
+            f.mime === "image/png" || f.mime === "image/jpeg",
+            "Для рисунка в PDF поддерживаются только PNG и JPG",
+            400,
+          );
+          return f;
+        });
+      }, teacher.tutorId)
+    : [];
+
+  const dataUrlById = new Map<string, string>();
+  for (const f of imageFiles) {
+    const bytes = await readStoredFile(f);
+    dataUrlById.set(f.id, `data:${f.mime};base64,${bytes.toString("base64")}`);
+  }
+
+  const pdfTasks: HomeworkPdfTask[] = input.taskItems.map(
+    (item: HomeworkTaskItem) => ({
+      text: item.text,
+      plot: item.plot,
+      diagramSvg: item.diagramSvg,
+      imageDataUrl: item.imageFileId
+        ? dataUrlById.get(item.imageFileId)
+        : undefined,
+    }),
+  );
+
+  const pdfBytes = await renderHomeworkPdf({
+    title: input.title,
+    subject: input.subject,
+    tasks: pdfTasks,
+  });
+
+  const fileName = safePdfFilename(input.subject, input.title);
+  const stored = await storeFile(
+    teacher,
+    fileName,
+    "application/pdf",
+    new Uint8Array(pdfBytes),
+  );
+
+  await transaction((d) => {
+    assertSubscription(d, teacher.tutorId);
+    d.files.push(stored);
+  }, teacher.tutorId);
+
+  return {
+    fileId: stored.id,
+    fileName: stored.name,
   };
 }
 

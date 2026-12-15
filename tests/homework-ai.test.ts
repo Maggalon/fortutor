@@ -500,3 +500,83 @@ test("assignment.update and assignment.delete work before submission and reject 
     /уже отправил решение/,
   );
 });
+
+test("math plotter evaluates expressions safely, sanitizes geometry SVG, and embeds visuals into real PDF", async () => {
+  const { compileMathExpr, renderPlotSvg, sanitizeSvg } = await import(
+    "../lib/diagrams"
+  );
+
+  // Math expression parser: implicit multiplication, powers, trig, discontinuities
+  const f = compileMathExpr("2x^2 - 3x + 1");
+  assert.equal(f(0), 1);
+  assert.equal(f(2), 3);
+  assert.equal(f(-1), 6);
+
+  const g = compileMathExpr("sin(pi/2) + sqrt(9)");
+  assert.ok(Math.abs(g(0) - 4) < 1e-9);
+
+  // Deterministic plot SVG
+  const plotSvg = renderPlotSvg({
+    xMin: -4,
+    xMax: 4,
+    yMin: -2,
+    yMax: 6,
+    xLabel: "x",
+    yLabel: "y",
+    curves: [{ expr: "x^2 - 1", label: "y = x² - 1" }],
+    points: [{ x: 0, y: -1, label: "A(0; -1)" }],
+  });
+  assert.match(plotSvg, /<svg /);
+  assert.match(plotSvg, /<path d="M/);
+  assert.match(plotSvg, /A\(0; -1\)/);
+
+  // SVG sanitizer allows clean geometry and blocks XSS/scripts
+  const validGeo =
+    '<svg viewBox="0 0 200 140" xmlns="http://www.w3.org/2000/svg"><polygon points="20,120 180,120 100,20" fill="none" stroke="#111827" stroke-width="2"/><text x="95" y="15">A</text></svg>';
+  const cleanGeo = sanitizeSvg(validGeo);
+  assert.ok(cleanGeo);
+  assert.match(cleanGeo, /<polygon/);
+
+  assert.equal(
+    sanitizeSvg('<svg><script>alert(1)</script><circle r="10"/></svg>'),
+    null,
+  );
+  assert.equal(
+    sanitizeSvg('<svg><circle r="10" onload="alert(1)"/></svg>'),
+    null,
+  );
+  assert.equal(
+    sanitizeSvg('<svg><image href="https://evil.test/x.png"/></svg>'),
+    null,
+  );
+
+  // Real PDF with plot + geometry SVG + embedded PNG data URL
+  const tinyPngBase64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  const pdf = await renderHomeworkPdf({
+    title: "Графики и геометрия",
+    subject: "Математика",
+    tasks: [
+      {
+        text: "По графику функции $y = x^2 - 1$ найдите нули функции.",
+        plot: {
+          xMin: -3,
+          xMax: 3,
+          yMin: -2,
+          yMax: 5,
+          curves: [{ expr: "x^2 - 1" }],
+        },
+      },
+      {
+        text: "Найдите площадь треугольника $ABC$.",
+        diagramSvg: validGeo,
+      },
+      {
+        text: "Задание с пользовательским рисунком.",
+        imageDataUrl: `data:image/png;base64,${tinyPngBase64}`,
+      },
+    ],
+  });
+  assert.equal(validateFile(pdf, "application/pdf"), true);
+  assert.ok(pdf.length > 3000);
+});
