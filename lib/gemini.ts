@@ -84,6 +84,17 @@ function stripJsonFences(raw: string) {
   return match ? match[1].trim() : trimmed;
 }
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function modelChain() {
+  const primary = process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
+  const fallbacks = (process.env.GEMINI_FALLBACK_MODELS || "")
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+  return Array.from(new Set([primary, ...fallbacks]));
+}
+
 async function callGemini(
   systemInstruction: string,
   parts: Array<
@@ -96,7 +107,7 @@ async function callGemini(
 ): Promise<string> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   assert(apiKey, "Gemini API не подключен (задайте GEMINI_API_KEY)", 503);
-  const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
+  const models = modelChain();
   const baseUrl = (
     process.env.GEMINI_API_URL?.trim() || DEFAULT_BASE_URL
   ).replace(/\/+$/, "");
@@ -109,58 +120,106 @@ async function callGemini(
   if (maxOutputTokens) generationConfig.maxOutputTokens = maxOutputTokens;
 
   const agent = geminiProxyAgent();
-  const options: RequestInit & { dispatcher?: ProxyAgent } = {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: systemInstruction }] },
-      contents: [{ role: "user", parts }],
-      generationConfig,
-    }),
-    signal: AbortSignal.timeout(90000),
-    ...(agent ? { dispatcher: agent } : {}),
-  };
+  const payloadBody = JSON.stringify({
+    systemInstruction: { parts: [{ text: systemInstruction }] },
+    contents: [{ role: "user", parts }],
+    generationConfig,
+  });
 
-  let response: Response;
-  try {
-    response = await fetch(
-      `${baseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-      options,
-    );
-  } catch (e) {
-    const reason = e instanceof Error ? e.message : "сетевая ошибка";
-    throw new AppError(
-      agent
-        ? `Gemini: не удалось выполнить запрос через прокси (${reason})`
-        : `Gemini: не удалось подключиться к API (${reason}). Если Google API недоступен из вашей сети, задайте GEMINI_PROXY_URL или TELEGRAM_PROXY_URL.`,
-      502,
-    );
-  }
+  const maxAttemptsPerModel = 4;
+  let lastError: AppError | null = null;
 
-  if (!response.ok) {
-    let detail = "";
-    try {
-      const body = await response.json();
-      detail = body?.error?.message ? `: ${body.error.message}` : "";
-    } catch {
-      /* ignore */
+  for (const model of models) {
+    for (let attempt = 1; attempt <= maxAttemptsPerModel; attempt++) {
+      const options: RequestInit & { dispatcher?: ProxyAgent } = {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: payloadBody,
+        signal: AbortSignal.timeout(90000),
+        ...(agent ? { dispatcher: agent } : {}),
+      };
+
+      let response: Response;
+      try {
+        response = await fetch(
+          `${baseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          options,
+        );
+      } catch (e) {
+        const reason = e instanceof Error ? e.message : "сетевая ошибка";
+        lastError = new AppError(
+          agent
+            ? `Gemini: не удалось выполнить запрос через прокси (${reason})`
+            : `Gemini: не удалось подключиться к API (${reason}). Если Google API недоступен из вашей сети, задайте GEMINI_PROXY_URL или TELEGRAM_PROXY_URL.`,
+          502,
+        );
+        if (attempt < maxAttemptsPerModel) {
+          await sleep(1500 * attempt);
+          continue;
+        }
+        break;
+      }
+
+      if (response.ok) {
+        const data = await response.json();
+        const textParts = data?.candidates?.[0]?.content?.parts;
+        const raw = Array.isArray(textParts)
+          ? textParts
+              .map((p: { text?: unknown }) =>
+                typeof p?.text === "string" ? p.text : "",
+              )
+              .join("")
+              .trim()
+          : "";
+        assert(raw.length > 0, "Gemini вернул пустой ответ");
+        return raw;
+      }
+
+      let detail = "";
+      try {
+        const body = await response.json();
+        detail = body?.error?.message ? `: ${body.error.message}` : "";
+      } catch {
+        /* ignore */
+      }
+
+      const retryable = [429, 500, 502, 503, 504].includes(response.status);
+      if (response.status === 429) {
+        lastError = new AppError(
+          "Превышен лимит запросов к Gemini API (429 — слишком много запросов в минуту). Подождите 1 минуту и попробуйте снова.",
+          429,
+        );
+      } else if (response.status === 503) {
+        lastError = new AppError(
+          "Серверы Gemini сейчас перегружены (503 High Demand). Подождите 10–20 секунд и попробуйте снова.",
+          503,
+        );
+      } else {
+        const safe = `Gemini HTTP ${response.status}${detail}`
+          .replaceAll(apiKey, "[redacted]")
+          .slice(0, 300);
+        lastError = new AppError(safe, 502);
+      }
+
+      if (!retryable) {
+        // Non-retryable error (e.g. 400 bad schema / 401 bad key / 404 bad model)
+        // If 404 and there is a fallback model, try the next model; otherwise fail fast.
+        if (response.status === 404 && models.length > 1) break;
+        throw lastError;
+      }
+
+      if (attempt < maxAttemptsPerModel) {
+        const retryAfter = Number(response.headers.get("retry-after"));
+        const baseDelay =
+          Number.isFinite(retryAfter) && retryAfter > 0
+            ? Math.min(15000, retryAfter * 1000)
+            : Math.min(10000, 2000 * 2 ** (attempt - 1));
+        await sleep(baseDelay + Math.floor(Math.random() * 400));
+      }
     }
-    const safe = `Gemini HTTP ${response.status}${detail}`
-      .replaceAll(apiKey, "[redacted]")
-      .slice(0, 300);
-    throw new AppError(safe, 502);
   }
 
-  const data = await response.json();
-  const textParts = data?.candidates?.[0]?.content?.parts;
-  const raw = Array.isArray(textParts)
-    ? textParts
-        .map((p: { text?: unknown }) => (typeof p?.text === "string" ? p.text : ""))
-        .join("")
-        .trim()
-    : "";
-  assert(raw.length > 0, "Gemini вернул пустой ответ");
-  return raw;
+  throw lastError ?? new AppError("Не удалось получить ответ от Gemini API", 502);
 }
 
 const plotCurveSchema = z.object({
@@ -312,11 +371,13 @@ export async function generateHomeworkTasks(input: {
   const seen = new Set<string>();
   const answerKeys: string[] = [];
   let resolvedTitle = "";
-  const maxAttempts = Math.min(12, Math.ceil(targetCount / 10) + 3);
+  const maxBatchSize = 30;
+  const maxAttempts = Math.min(4, Math.ceil(targetCount / maxBatchSize) + 1);
 
   for (let attempt = 0; attempt < maxAttempts && collected.length < targetCount; attempt++) {
+    if (attempt > 0) await sleep(1500);
     const remaining = targetCount - collected.length;
-    const batchTarget = Math.min(remaining, 15);
+    const batchTarget = Math.min(remaining, maxBatchSize);
     const batchSystem = [
       system,
       `ОБЯЗАТЕЛЬНО: массив tasks в ответе ДОЛЖЕН содержать РОВНО ${batchTarget} заданий — не меньше и не больше.`,
