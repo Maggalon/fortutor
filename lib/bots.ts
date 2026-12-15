@@ -104,6 +104,7 @@ const parentButtons = [
   { text: "Баланс детей", data: "balance" },
   { text: "Помощь", data: "help" },
 ];
+const teacherButtons = [{ text: "Помощь", data: "help" }];
 function reply(
   d: Database,
   j: Job,
@@ -236,9 +237,10 @@ async function processBotEvent(j: Job) {
         );
         const s = d.students.find((x) => x.parentCode === code.toUpperCase());
         if (lt || s) {
-          const studentId = lt?.studentId || s!.id,
-            tutorId = lt?.tutorId || s!.tutorId,
-            role = lt ? ("student" as const) : ("parent" as const);
+          const role = lt ? (lt.role || ("student" as const)) : ("parent" as const);
+          const studentId =
+            role === "teacher" ? "" : lt?.studentId || s!.id;
+          const tutorId = lt?.tutorId || s!.tutorId;
           assertSubscription(d, tutorId);
           const conflict = d.bindings.find(
             (b) =>
@@ -247,7 +249,7 @@ async function processBotEvent(j: Job) {
               b.role === "student",
           );
           assert(
-            !conflict || role === "parent" || conflict.studentId === studentId,
+            !conflict || role !== "student" || conflict.studentId === studentId,
             "Этот мессенджер уже привязан к другому ученику",
           );
           const existing = d.bindings.find(
@@ -275,8 +277,14 @@ async function processBotEvent(j: Job) {
             d,
             j,
             e,
-            `Привязка подтверждена. ${role === "parent" ? "Вы будете получать уведомления об оплате и отчеты. Код действует один раз; для второго родителя запросите новый." : "Нажмите «Сдать ДЗ», чтобы отправить работу. /balance — баланс занятий, /help — помощь."}`,
-            role === "student" ? studentButtons : parentButtons,
+            role === "teacher"
+              ? "Привязка преподавателя подтверждена. Вы будете получать краткие ИИ-отчеты по проверке домашних заданий и уведомления о несданных работах."
+              : `Привязка подтверждена. ${role === "parent" ? "Вы будете получать уведомления об оплате и отчеты. Код действует один раз; для второго родителя запросите новый." : "Нажмите «Сдать ДЗ», чтобы отправить работу. /balance — баланс занятий, /help — помощь."}`,
+            role === "teacher"
+              ? teacherButtons
+              : role === "student"
+                ? studentButtons
+                : parentButtons,
           );
           if (s) s.parentCode = tokenCode();
           d.receipts.push({
@@ -344,38 +352,58 @@ async function processBotEvent(j: Job) {
           "Привязка удалена. Для подключения понадобится новая ссылка или код.",
         );
       } else if (action === "balance") {
-        reply(
-          d,
-          j,
-          e,
-          (b ? [b] : bindings)
-            .map((b) => {
-              const s = d.students.find(
-                (x) => x.id === b.studentId && x.tutorId === b.tutorId,
-              )!;
-              const f = finance(d, s);
-              return `${s.name}: ${s.billing === "package" ? `${f.balance} занятий` : `долг ${f.debt} ₽`}`;
-            })
-            .join("\n"),
-          b ? studentButtons : parentButtons,
+        const balanceBindings = (b ? [b] : bindings).filter(
+          (x) => x.role !== "teacher",
         );
+        if (!balanceBindings.length) {
+          reply(
+            d,
+            j,
+            e,
+            "Этот чат привязан как преподаватель. Балансы учеников доступны в веб-кабинете.",
+            teacherButtons,
+          );
+        } else {
+          reply(
+            d,
+            j,
+            e,
+            balanceBindings
+              .map((x) => {
+                const s = d.students.find(
+                  (st) => st.id === x.studentId && st.tutorId === x.tutorId,
+                )!;
+                const f = finance(d, s);
+                return `${s.name}: ${s.billing === "package" ? `${f.balance} занятий` : `долг ${f.debt} ₽`}`;
+              })
+              .join("\n"),
+            b ? studentButtons : parentButtons,
+          );
+        }
       } else if (action === "start" || action === "help") {
+        const onlyTeacher =
+          !b && bindings.every((x) => x.role === "teacher");
         reply(
           d,
           j,
           e,
           b
             ? "Ваш аккаунт подключен.\n/homework — сдать ДЗ\n/balance — баланс занятий\n/cancel — отменить отправку ДЗ\n/unlink — отключить бота\n/help — помощь\nНапоминания о занятиях и результаты проверки приходят автоматически."
-            : "Уведомления об оплате и отчеты придут автоматически.\n/balance — баланс детей\n/unlink — отключить уведомления\n/help — помощь",
-          b ? studentButtons : parentButtons,
+            : onlyTeacher
+              ? "Чат преподавателя подключен.\nВы будете получать краткие ИИ-отчеты по проверке домашних заданий и уведомления о несданных работах.\n/unlink — отключить уведомления\n/help — помощь"
+              : "Уведомления об оплате и отчеты придут автоматически.\n/balance — баланс детей\n/unlink — отключить уведомления\n/help — помощь",
+          b ? studentButtons : onlyTeacher ? teacherButtons : parentButtons,
         );
       } else if (!b) {
+        const onlyTeacher = bindings.every((x) => x.role === "teacher");
         reply(
           d,
           j,
           e,
-          "Уведомления и отчеты придут автоматически. /balance: баланс детей. /unlink: отключить уведомления.",
-          parentButtons,
+          onlyTeacher
+            ? "Чат преподавателя подключен. ИИ-отчеты по ДЗ придут автоматически. /unlink — отключить уведомления."
+            : "Уведомления и отчеты придут автоматически. /balance: баланс детей. /unlink: отключить уведомления.",
+          onlyTeacher ? teacherButtons : parentButtons,
         );
       } else if (action === "cancel") {
         d.flows = d.flows.filter((x) => x.bindingId !== b.id);

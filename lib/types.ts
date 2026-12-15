@@ -70,6 +70,18 @@ export interface Assignment {
   maxScore: number;
   archived: boolean;
   createdAt: string;
+  lessonId?: string;
+  aiTasks?: string[];
+  aiAnswerKey?: string;
+  aiCheckEnabled?: boolean;
+}
+export interface AiReview {
+  status: "pending" | "ready" | "failed";
+  score?: number;
+  comment: string;
+  summary: string;
+  checkedAt?: string;
+  error?: string;
 }
 export interface Submission {
   id: string;
@@ -83,6 +95,7 @@ export interface Submission {
   comment: string;
   createdAt: string;
   reviewedAt?: string;
+  aiReview?: AiReview;
 }
 export interface Payment {
   id: string;
@@ -123,7 +136,7 @@ export interface Binding {
   id: string;
   tutorId: string;
   studentId: string;
-  role: "student" | "parent";
+  role: "student" | "parent" | "teacher";
   channel: Channel;
   chatId: string;
   userId: string;
@@ -133,6 +146,7 @@ export interface LinkToken {
   id: string;
   tutorId: string;
   studentId: string;
+  role?: "student" | "teacher";
   tokenHash: string;
   expiresAt: string;
   channel: Channel;
@@ -151,10 +165,12 @@ export interface Report {
 export interface Job {
   id: string;
   tutorId: string;
-  kind: "message" | "report" | "bot";
+  kind: "message" | "report" | "bot" | "ai-check";
   status: "pending" | "processing" | "done" | "failed";
   bindingId?: string;
   reportId?: string;
+  assignmentId?: string;
+  studentId?: string;
   channel?: Channel;
   chatId?: string;
   text?: string;

@@ -4,6 +4,7 @@ import { UploadSimple, ArrowRight, Plus } from "@phosphor-icons/react";
 import type { Snapshot, Student } from "@/lib/types";
 import { finance, rub, lessonLabel } from "@/lib/shared";
 import { Field, FileLinks, CopyValue, Avatar, Badge, ChannelLabel } from "./ui";
+import AiHomeworkForm from "./ai-homework-form";
 export type DialogState = {
   type:
     | "student"
@@ -13,6 +14,7 @@ export type DialogState = {
     | "lesson"
     | "lesson-detail"
     | "assignment"
+    | "assignment-ai"
     | "review"
     | "submit"
     | "payment"
@@ -27,6 +29,7 @@ export const dialogTitle: Record<DialogState["type"], string> = {
   lesson: "Новое занятие",
   "lesson-detail": "Занятие",
   assignment: "Новое домашнее задание",
+  "assignment-ai": "Сгенерировать ДЗ с ИИ",
   review: "Проверка работы",
   submit: "Сдать домашнее задание",
   payment: "Зафиксировать оплату",
@@ -251,6 +254,9 @@ export default function Forms({
       setBusy(false);
     }
   }
+  if (dialog.type === "assignment-ai") {
+    return <AiHomeworkForm s={s} mutate={mutate} onClose={onClose} />;
+  }
   if (dialog.type === "student-detail" && student) {
     const f = finance(s, student);
     return (
@@ -427,6 +433,7 @@ export default function Forms({
             .filter(Boolean),
           deadline: new Date(value("deadline")).toISOString(),
           maxScore: num("maxScore"),
+          aiCheckEnabled: fd.get("aiCheckEnabled") === "on",
         };
         break;
       case "review":
@@ -737,6 +744,10 @@ export default function Forms({
             demo={s.demo}
             onBusy={setUploading}
           />
+          <label className="checkbox-row">
+            <input type="checkbox" name="aiCheckEnabled" />
+            Автоматически проверять ИИ за 1 час до срока сдачи (с отчетом в бот)
+          </label>
           <StudentsPick s={s} />
         </>
       )}
@@ -753,6 +764,18 @@ export default function Forms({
             </p>
             <FileLinks ids={submission.fileIds} files={s.files} />
           </div>
+          {submission.aiReview?.status === "ready" && (
+            <p className="notice">
+              ИИ проверил работу (предложенный балл: {submission.aiReview.score}/
+              {assignment.maxScore}) и заполнил поля ниже. Проверьте и нажмите
+              «Сохранить проверку», чтобы перевести в статус «Проверено».
+            </p>
+          )}
+          {submission.aiReview?.status === "failed" && (
+            <p className="form-error">
+              Ошибка ИИ-проверки: {submission.aiReview.error}
+            </p>
+          )}
           <div className="form-grid">
             <Field label="Результат проверки">
               <select name="status">
@@ -767,7 +790,7 @@ export default function Forms({
                 min={0}
                 max={assignment.maxScore}
                 step="0.5"
-                defaultValue={submission.score}
+                defaultValue={submission.score ?? submission.aiReview?.score}
               />
             </Field>
           </div>
@@ -776,7 +799,7 @@ export default function Forms({
               name="comment"
               rows={5}
               required
-              defaultValue={submission.comment}
+              defaultValue={submission.comment || submission.aiReview?.comment || ""}
               placeholder="Что получилось и что стоит повторить"
             />
           </Field>

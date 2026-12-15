@@ -23,6 +23,7 @@ import { act, snapshot, submit, schedule } from "../lib/domain";
 import { transaction, migrate } from "../lib/db";
 import { id } from "../lib/security";
 
+process.env.SAAS_ENABLED = "true";
 process.env.YOOKASSA_SHOP_ID = "test-shop";
 process.env.YOOKASSA_SECRET_KEY = "test-secret";
 process.env.YOOKASSA_TEST_MODE = "true";

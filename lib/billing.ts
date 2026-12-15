@@ -8,6 +8,7 @@ import {
   PRICE_KOPECKS,
   CONSENT_VERSION,
   GRACE_DAYS,
+  saasEnabled,
 } from "./subscription";
 
 const DAY = 86400000;
@@ -427,7 +428,7 @@ export async function reconcilePayment(tutorId: string, providerId: string) {
 }
 
 export async function billingTick(batchSize = 10) {
-  if (!billingConfigured()) return;
+  if (!saasEnabled() || !billingConfigured()) return;
   const time = new Date();
   const due = await pool().query(
     "SELECT tutor_id FROM ft_subscriptions WHERE data->>'freeAccess' IS DISTINCT FROM 'true' AND data->>'autoRenew'='true' AND data->>'paymentMethodId' IS NOT NULL AND (data->>'failedAttempts')::integer<3 AND data->>'paidUntil'<=$1 AND data->>'paidUntil'>$3 AND (data->>'nextAttemptAt' IS NULL OR data->>'nextAttemptAt'<=$1) ORDER BY data->>'nextAttemptAt' NULLS FIRST,data->>'paidUntil' LIMIT $2",

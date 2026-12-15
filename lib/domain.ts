@@ -9,7 +9,7 @@ import type {
 } from "./types";
 import { assert, id, token, hashToken, AppError } from "./security";
 import { demoMode } from "./db";
-import { assertSubscription, subscriptionView } from "./subscription";
+import { assertSubscription, subscriptionView, saasEnabled } from "./subscription";
 import { botLink } from "./bot-config";
 const text = z.string().trim().min(1).max(200),
   date = z.iso.datetime({ offset: true }),
@@ -63,6 +63,10 @@ export const actionSchema = z.discriminatedUnion("action", [
     studentIds: ids.min(1),
     deadline: date,
     maxScore: z.number().int().min(1).max(1000),
+    lessonId: z.string().max(200).optional(),
+    aiTasks: z.array(z.string().max(4000)).optional(),
+    aiAnswerKey: z.string().max(50000).optional(),
+    aiCheckEnabled: z.boolean().optional(),
   }),
   z.object({
     action: z.literal("assignment.archive"),
@@ -217,10 +221,18 @@ export function snapshot(d: Database, u: Account): Snapshot {
       ),
     assignments: mine(d.assignments)
       .filter((a) => teacher || a.studentIds.includes(u.studentId ?? ""))
-      .map((a) => (teacher ? a : { ...a, studentIds: [u.studentId!] })),
-    submissions: mine(d.submissions).filter(
-      (s) => teacher || s.studentId === u.studentId,
-    ),
+      .map((a) => {
+        if (teacher) return a;
+        const { aiAnswerKey: _, aiTasks: __, ...rest } = a;
+        return { ...rest, studentIds: [u.studentId!] };
+      }),
+    submissions: mine(d.submissions)
+      .filter((s) => teacher || s.studentId === u.studentId)
+      .map((s) => {
+        if (teacher) return s;
+        const { aiReview: _, ...rest } = s;
+        return rest;
+      }),
     payments: mine(d.payments).filter(
       (p) => teacher || p.studentId === u.studentId,
     ),
@@ -246,8 +258,10 @@ export function snapshot(d: Database, u: Account): Snapshot {
       telegram: !!process.env.TELEGRAM_BOT_TOKEN,
       max: !!process.env.MAX_BOT_TOKEN,
       deepseek: !!process.env.DEEPSEEK_API_KEY,
+      gemini: !!process.env.GEMINI_API_KEY?.trim(),
       storage: !!process.env.S3_BUCKET,
       queue: !!process.env.REDIS_URL,
+      saas: saasEnabled(),
     },
   };
 }
@@ -438,6 +452,7 @@ export function act(d: Database, u: Account, input: unknown) {
     case "assignment.create": {
       validateStudents(a.studentIds);
       filesAllowed(d, u, a.fileIds);
+      if (a.lessonId) owned(d.lessons, u, a.lessonId);
       assert(
         a.links.every((x) => /^https?:\/\//.test(x)),
         "Ссылки должны начинаться с http или https",
@@ -459,7 +474,7 @@ export function act(d: Database, u: Account, input: unknown) {
           `Новое ДЗ: ${a.title}\n${a.text.slice(0, 2000)}\nСрок: ${new Date(a.deadline).toLocaleString("ru-RU", { timeZone: u.timezone })}\n${process.env.APP_URL || ""}`,
           `assignment-${item.id}`,
         );
-      return {};
+      return { id: item.id };
     }
     case "assignment.archive":
       owned(d.assignments, u, a.id).archived = a.archived;
@@ -556,9 +571,11 @@ export function act(d: Database, u: Account, input: unknown) {
       return createReport(d, u, a.studentId, a.from, a.to);
     }
     case "bot.link": {
+      const linkRole = u.role === "teacher" ? ("teacher" as const) : ("student" as const);
+      const linkStudentId = linkRole === "teacher" ? "" : u.studentId || "";
       assert(
-        u.role === "student" && u.studentId,
-        "Привязка доступна в кабинете ученика",
+        linkRole === "teacher" || !!linkStudentId,
+        "Привязка недоступна для этого аккаунта",
         403,
       );
       const raw = token();
@@ -572,12 +589,16 @@ export function act(d: Database, u: Account, input: unknown) {
       );
       const expiresAt = new Date(Date.now() + 15 * 60000).toISOString();
       d.linkTokens = d.linkTokens.filter(
-        (x) => x.studentId !== u.studentId || x.channel !== a.channel,
+        (x) =>
+          (x.role || "student") !== linkRole ||
+          x.studentId !== linkStudentId ||
+          x.channel !== a.channel,
       );
       d.linkTokens.push({
         id: id(),
         tutorId: u.tutorId,
-        studentId: u.studentId,
+        studentId: linkStudentId,
+        role: linkRole,
         channel: a.channel,
         tokenHash: hashToken(raw),
         expiresAt,
@@ -645,6 +666,7 @@ export function submit(
       comment: "",
       createdAt: now(),
       reviewedAt: undefined,
+      aiReview: undefined,
     });
   else
     d.submissions.push({
@@ -756,6 +778,30 @@ export function schedule(d: Database, time = new Date()) {
                 `Напоминание о ДЗ: ${a.title}\nСрок сдачи: ${new Date(a.deadline).toLocaleString("ru-RU", { timeZone: u.timezone })}`,
                 `deadline-${a.id}-${hours}`,
               );
+      if (a.aiCheckEnabled) {
+        const linkedLesson = a.lessonId
+          ? d.lessons.find((l) => l.id === a.lessonId && l.tutorId === u.id)
+          : undefined;
+        if (linkedLesson?.status !== "cancelled") {
+          const targetIso = linkedLesson ? linkedLesson.start : a.deadline;
+          const checkDelta = Date.parse(targetIso) - time.getTime();
+          if (checkDelta > 0 && checkDelta <= 3600000) {
+            for (const s of a.studentIds) {
+              const existing = d.submissions.find(
+                (x) => x.assignmentId === a.id && x.studentId === s,
+              );
+              if (existing?.status === "reviewed") continue;
+              enqueue(d, {
+                id: `ai-check-${a.id}-${s}-${targetIso}`,
+                tutorId: u.id,
+                kind: "ai-check",
+                assignmentId: a.id,
+                studentId: s,
+              });
+            }
+          }
+        }
+      }
     }
     if (u.reportDays && process.env.DEEPSEEK_API_KEY)
       for (const s of d.students.filter((x) => x.tutorId === u.id)) {

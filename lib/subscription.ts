@@ -5,6 +5,7 @@ export const PRICE_KOPECKS = 119000;
 export const TRIAL_DAYS = 14;
 export const GRACE_DAYS = 3;
 export const CONSENT_VERSION = "1190-monthly-v1";
+export const saasEnabled = () => process.env.SAAS_ENABLED === "true";
 const DAY = 86400000;
 
 export function ensureSubscription(
@@ -39,7 +40,7 @@ export function subscriptionView(
   time = new Date(),
 ): SubscriptionView {
   const s = ensureSubscription(d, tutorId, time);
-  if (s.freeAccess) {
+  if (!saasEnabled() || s.freeAccess) {
     return {
       status: "free",
       canWrite: true,

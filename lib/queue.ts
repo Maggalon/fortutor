@@ -3,6 +3,7 @@ import { subscriptionView } from "./subscription";
 import { schedule, now } from "./domain";
 import { processBot } from "./bots";
 import { generateReport } from "./reports";
+import { runAiHomeworkCheck } from "./homework-ai";
 import { sendMessage } from "./providers";
 
 export function redisConnection(raw: string) {
@@ -62,6 +63,13 @@ export async function processOutbox(batchSize = 10, pauseMs = 1100) {
       if (job.kind === "bot") await processBot(job);
       else if (job.kind === "report")
         await generateReport(job.reportId!, job.tutorId);
+      else if (job.kind === "ai-check")
+        await runAiHomeworkCheck(
+          job.assignmentId!,
+          job.studentId!,
+          job.tutorId,
+          { notifyKey: `notify-${job.id}` },
+        );
       else {
         const binding = job.bindingId
           ? await transaction(

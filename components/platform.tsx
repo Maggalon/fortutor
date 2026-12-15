@@ -27,6 +27,7 @@ import {
   X,
   ArrowClockwise,
   WarningCircle,
+  Sparkle,
 } from "@phosphor-icons/react";
 import type { Snapshot, Assignment, Student, Lesson } from "@/lib/types";
 import {
@@ -242,10 +243,11 @@ export default function Platform({ demo }: { demo: boolean }) {
           {nav
             .filter(
               (n) =>
-                teacher ||
-                !["students", "payments", "reports", "subscription"].includes(
-                  n.id,
-                ),
+                (n.id !== "subscription" || s.integrations.saas) &&
+                (teacher ||
+                  !["students", "payments", "reports", "subscription"].includes(
+                    n.id,
+                  )),
             )
             .map((n) => (
               <button
@@ -334,7 +336,7 @@ export default function Platform({ demo }: { demo: boolean }) {
           </div>
         </header>
         <main id="main" tabIndex={-1}>
-          {!s.demo && (
+          {!s.demo && s.integrations.saas && (
             <div className="demo-strip">
               <span>
                 {s.subscription.status === "free"
@@ -396,13 +398,19 @@ export default function Platform({ demo }: { demo: boolean }) {
           )}
           {view === "overview" && <Overview {...props} />}
           {view === "schedule" && <Schedule {...props} />}
-          {view === "homework" && <Homework {...props} />}
+          {view === "homework" && (
+            <Homework {...props} refresh={refresh} notify={setToast} />
+          )}
           {view === "students" && teacher && <Students {...props} />}
           {view === "payments" && teacher && <Payments {...props} />}
           {view === "reports" && teacher && <Reports {...props} />}
-          {view === "subscription" && teacher && (
-            <SubscriptionPanel initial={s.subscription} refresh={refresh} />
-          )}
+          {view === "subscription" &&
+            teacher &&
+            (s.integrations.saas ? (
+              <SubscriptionPanel initial={s.subscription} refresh={refresh} />
+            ) : (
+              <Overview {...props} />
+            ))}
           {view === "settings" && (
             <Settings
               s={s}
@@ -1001,9 +1009,42 @@ function Schedule({ s, onDialog, match }: ViewProps) {
     </>
   );
 }
-function Homework({ s, onDialog, match, mutate }: ViewProps) {
+function Homework({ s, onDialog, match, mutate, refresh, notify }: ViewProps & { refresh: () => Promise<void>; notify: (msg: string) => void }) {
   const [filter, setFilter] = useState("active"),
+    [checkingKey, setCheckingKey] = useState(""),
     teacher = s.user.role === "teacher";
+  async function runAiCheck(assignmentId: string, studentIds: string[]) {
+    const key = `${assignmentId}:${studentIds.join(",")}`;
+    setCheckingKey(key);
+    try {
+      let checked = 0,
+        missing = 0,
+        notifiedAny = false;
+      for (const sid of studentIds) {
+        const res = await request("/api/homework/check", {
+          assignmentId,
+          studentId: sid,
+        });
+        if (res.submitted) checked++;
+        else missing++;
+        if (res.notified) notifiedAny = true;
+      }
+      await refresh();
+      const botNote = notifiedAny
+        ? " Отчет отправлен в бот."
+        : " Подключите Telegram/MAX в настройках для получения отчетов в бот.";
+      if (checked && !missing)
+        notify(`ИИ проверил работу и заполнил карточку проверки.${botNote}`);
+      else if (missing && !checked)
+        notify(`Ученик еще не сдал работу.${botNote}`);
+      else
+        notify(`Проверено: ${checked}, не сдано: ${missing}.${botNote}`);
+    } catch (e) {
+      notify((e as Error).message || "Не удалось выполнить ИИ-проверку");
+    } finally {
+      setCheckingKey("");
+    }
+  }
   const pending = s.submissions.filter((w) => w.status === "submitted");
   const filters = teacher
     ? [
@@ -1047,9 +1088,18 @@ function Homework({ s, onDialog, match, mutate }: ViewProps) {
           </p>
         </div>
         {teacher && (
-          <CreateButton onClick={() => onDialog({ type: "assignment" })}>
-            Создать задание
-          </CreateButton>
+          <div className="page-actions">
+            <button
+              type="button"
+              onClick={() => onDialog({ type: "assignment-ai" })}
+            >
+              <Sparkle size={16} />
+              Сгенерировать с ИИ
+            </button>
+            <CreateButton onClick={() => onDialog({ type: "assignment" })}>
+              Создать задание
+            </CreateButton>
+          </div>
         )}
       </div>
       <div className="tabs">
@@ -1090,18 +1140,61 @@ function Homework({ s, onDialog, match, mutate }: ViewProps) {
                     <Badge tone={w.status === "reviewed" ? "green" : "amber"}>
                       {submissionLabel[w.status]}
                     </Badge>
+                    {teacher && w.status === "submitted" && w.aiReview?.status === "ready" && (
+                      <Badge tone="green">
+                        ИИ: {w.aiReview.score}/{a.maxScore}
+                      </Badge>
+                    )}
                     {teacher && w.status === "submitted" && (
-                      <button
-                        className="primary"
-                        onClick={() => onDialog({ type: "review", id: w.id })}
-                      >
-                        Проверить
-                        <ArrowRight size={16} />
-                      </button>
+                      <div className="work-actions">
+                        <button
+                          type="button"
+                          disabled={
+                            checkingKey !== "" || !s.integrations.gemini
+                          }
+                          title={
+                            s.integrations.gemini
+                              ? "Запустить ИИ-проверку сейчас"
+                              : "Задайте GEMINI_API_KEY на сервере"
+                          }
+                          onClick={() =>
+                            void runAiCheck(w.assignmentId, [w.studentId])
+                          }
+                        >
+                          <Sparkle size={15} />
+                          {checkingKey === `${w.assignmentId}:${w.studentId}`
+                            ? "Проверка…"
+                            : "Проверить ИИ"}
+                        </button>
+                        <button
+                          className="primary"
+                          onClick={() => onDialog({ type: "review", id: w.id })}
+                        >
+                          Проверить
+                          <ArrowRight size={16} />
+                        </button>
+                      </div>
                     )}
                   </div>
                   <p className="pre-wrap">{w.text}</p>
                   <FileLinks ids={w.fileIds} files={s.files} />
+                  {teacher &&
+                    w.status === "submitted" &&
+                    w.aiReview?.status === "ready" && (
+                      <div className="feedback">
+                        <strong>
+                          ИИ-черновик: {w.aiReview.score}/{a.maxScore}
+                        </strong>
+                        <p className="pre-wrap">{w.aiReview.summary}</p>
+                      </div>
+                    )}
+                  {teacher &&
+                    w.status === "submitted" &&
+                    w.aiReview?.status === "failed" && (
+                      <p className="form-error">
+                        ИИ-проверка не удалась: {w.aiReview.error}
+                      </p>
+                    )}
                   {w.status === "reviewed" && (
                     <div className="feedback">
                       <strong>
@@ -1134,6 +1227,9 @@ function Homework({ s, onDialog, match, mutate }: ViewProps) {
               <article className="assignment-card" key={a.id}>
                 <div className="assignment-meta">
                   <Badge tone="green">{a.subject}</Badge>
+                  {teacher && a.aiCheckEnabled && (
+                    <Badge tone="amber">ИИ-проверка</Badge>
+                  )}
                   <span>{a.maxScore} баллов</span>
                 </div>
                 <h3>{a.title}</h3>
@@ -1166,19 +1262,48 @@ function Homework({ s, onDialog, match, mutate }: ViewProps) {
                     <span>
                       {works.length} из {a.studentIds.length} сдали
                     </span>
-                    <button
-                      className="text-button"
-                      onClick={() =>
-                        void mutate({
-                          action: "assignment.archive",
-                          id: a.id,
-                          archived: !a.archived,
-                        })
-                      }
-                    >
-                      {a.archived ? "Вернуть" : "В архив"}
-                      <ArrowRight size={14} />
-                    </button>
+                    <div className="work-actions">
+                      {!a.archived && (
+                        <button
+                          type="button"
+                          className="text-button"
+                          disabled={
+                            checkingKey !== "" || !s.integrations.gemini
+                          }
+                          title={
+                            s.integrations.gemini
+                              ? "Проверить наличие сдачи и решение через ИИ"
+                              : "Задайте GEMINI_API_KEY на сервере"
+                          }
+                          onClick={() => {
+                            const targets = a.studentIds.filter(
+                              (sid) =>
+                                works.find((w) => w.studentId === sid)
+                                  ?.status !== "reviewed",
+                            );
+                            if (targets.length) void runAiCheck(a.id, targets);
+                          }}
+                        >
+                          <Sparkle size={14} />
+                          {checkingKey.startsWith(`${a.id}:`)
+                            ? "Проверка…"
+                            : "Проверить ИИ"}
+                        </button>
+                      )}
+                      <button
+                        className="text-button"
+                        onClick={() =>
+                          void mutate({
+                            action: "assignment.archive",
+                            id: a.id,
+                            archived: !a.archived,
+                          })
+                        }
+                      >
+                        {a.archived ? "Вернуть" : "В архив"}
+                        <ArrowRight size={14} />
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <div className="assignment-footer">
@@ -1827,112 +1952,116 @@ function Settings({
               </button>
             </div>
           </div>
-          {!teacher && (
-            <section className="panel settings-panel">
-              <SectionHead title="Мессенджеры" />
-              <p className="muted">
-                Получайте напоминания и сдавайте работы прямо в боте.
-              </p>
-              {botConnection && (
-                <Modal
-                  title={`Подключение ${botConnection.channel === "telegram" ? "Telegram" : "MAX"}`}
-                  onClose={() => setBotConnection(null)}
-                >
-                  <div className="bot-connection">
-                    <p>
-                      Откройте бота и нажмите «Начать» / Start. После
-                      подтверждения привязки бот появится в настройках как
-                      подключенный.
-                    </p>
-                    <div className="bot-connection-actions">
-                      {botConnection.appUrl && (
-                        <a className="primary" href={botConnection.appUrl}>
-                          Открыть в приложении Telegram{" "}
-                          <ArrowUpRight size={16} />
-                        </a>
-                      )}
-                      <a
-                        href={botConnection.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        {botConnection.channel === "telegram"
-                          ? "Открыть через t.me"
-                          : "Открыть MAX"}{" "}
+          <section className="panel settings-panel">
+            <SectionHead title="Мессенджеры" />
+            <p className="muted">
+              {teacher
+                ? "Получайте краткие ИИ-отчеты по проверке домашних заданий и уведомления о несданных работах."
+                : "Получайте напоминания и сдавайте работы прямо в боте."}
+            </p>
+            {botConnection && (
+              <Modal
+                title={`Подключение ${botConnection.channel === "telegram" ? "Telegram" : "MAX"}`}
+                onClose={() => setBotConnection(null)}
+              >
+                <div className="bot-connection">
+                  <p>
+                    Откройте бота и нажмите «Начать» / Start. После
+                    подтверждения привязки бот появится в настройках как
+                    подключенный.
+                  </p>
+                  <div className="bot-connection-actions">
+                    {botConnection.appUrl && (
+                      <a className="primary" href={botConnection.appUrl}>
+                        Открыть в приложении Telegram{" "}
                         <ArrowUpRight size={16} />
                       </a>
-                    </div>
-                    <p>
-                      Если ссылка не открывается
-                      {botConnection.username
-                        ? `, найдите ${botConnection.username} в Telegram`
-                        : ", откройте чат с ботом MAX"}{" "}
-                      и отправьте эту команду:
-                    </p>
-                    <label>
-                      <span className="muted">
-                        Команда подключения — нажмите, чтобы выделить
-                      </span>
-                      <input
-                        aria-label="Команда подключения"
-                        readOnly
-                        value={`/start ${botConnection.code}`}
-                        onFocus={(e) => e.currentTarget.select()}
-                      />
-                    </label>
-                    <small className="muted">
-                      Код действует 15 минут и используется один раз. Если срок
-                      истек, закройте окно и нажмите «Подключить» снова.
-                    </small>
+                    )}
+                    <a
+                      href={botConnection.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {botConnection.channel === "telegram"
+                        ? "Открыть через t.me"
+                        : "Открыть MAX"}{" "}
+                      <ArrowUpRight size={16} />
+                    </a>
                   </div>
-                </Modal>
-              )}
-              {(["telegram", "max"] as const).map((channel) => {
-                const binding = s.bindings.find(
-                  (b) => b.channel === channel && b.role === "student",
-                );
-                return (
-                  <div className="integration-row" key={channel}>
-                    <div className="integration-icon">
-                      {channel === "max" ? (
-                        <MaxIcon size={22} />
-                      ) : (
-                        <PaperPlaneTilt size={22} />
-                      )}
-                    </div>
-                    <div>
-                      <strong>
-                        {channel === "telegram" ? "Telegram" : "MAX"}
-                      </strong>
-                      <span>
-                        {binding
-                          ? "Подключен к вашему аккаунту"
-                          : "Напоминания о занятиях и ДЗ"}
-                      </span>
-                    </div>
-                    {binding ? (
-                      <button
-                        disabled={busy}
-                        onClick={() =>
-                          void save({ action: "bot.unlink", id: binding.id })
-                        }
-                      >
-                        Отключить
-                      </button>
+                  <p>
+                    Если ссылка не открывается
+                    {botConnection.username
+                      ? `, найдите ${botConnection.username} в Telegram`
+                      : ", откройте чат с ботом MAX"}{" "}
+                    и отправьте эту команду:
+                  </p>
+                  <label>
+                    <span className="muted">
+                      Команда подключения — нажмите, чтобы выделить
+                    </span>
+                    <input
+                      aria-label="Команда подключения"
+                      readOnly
+                      value={`/start ${botConnection.code}`}
+                      onFocus={(e) => e.currentTarget.select()}
+                    />
+                  </label>
+                  <small className="muted">
+                    Код действует 15 минут и используется один раз. Если срок
+                    истек, закройте окно и нажмите «Подключить» снова.
+                  </small>
+                </div>
+              </Modal>
+            )}
+            {(["telegram", "max"] as const).map((channel) => {
+              const binding = s.bindings.find(
+                (b) =>
+                  b.channel === channel &&
+                  b.role === (teacher ? "teacher" : "student"),
+              );
+              return (
+                <div className="integration-row" key={channel}>
+                  <div className="integration-icon">
+                    {channel === "max" ? (
+                      <MaxIcon size={22} />
                     ) : (
-                      <button
-                        disabled={busy || !s.integrations[channel]}
-                        onClick={() => void link(channel)}
-                      >
-                        Подключить
-                        <ArrowUpRight size={15} />
-                      </button>
+                      <PaperPlaneTilt size={22} />
                     )}
                   </div>
-                );
-              })}
-            </section>
-          )}
+                  <div>
+                    <strong>
+                      {channel === "telegram" ? "Telegram" : "MAX"}
+                    </strong>
+                    <span>
+                      {binding
+                        ? "Подключен к вашему аккаунту"
+                        : teacher
+                          ? "Отчеты ИИ-проверки ДЗ"
+                          : "Напоминания о занятиях и ДЗ"}
+                    </span>
+                  </div>
+                  {binding ? (
+                    <button
+                      disabled={busy}
+                      onClick={() =>
+                        void save({ action: "bot.unlink", id: binding.id })
+                      }
+                    >
+                      Отключить
+                    </button>
+                  ) : (
+                    <button
+                      disabled={busy || !s.integrations[channel]}
+                      onClick={() => void link(channel)}
+                    >
+                      Подключить
+                      <ArrowUpRight size={15} />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </section>
           {teacher && s.jobs.some((j) => j.status === "failed") && (
             <section className="panel settings-panel">
               <SectionHead title="Неуспешные задачи" />
@@ -1943,9 +2072,11 @@ function Settings({
                     <p>
                       {j.kind === "report"
                         ? "Генерация отчета"
-                        : j.kind === "bot"
-                          ? "Обработка сообщения"
-                          : "Доставка уведомления"}
+                        : j.kind === "ai-check"
+                          ? "ИИ-проверка ДЗ"
+                          : j.kind === "bot"
+                            ? "Обработка сообщения"
+                            : "Доставка уведомления"}
                     </p>
                     <small>{j.error}</small>
                     <button

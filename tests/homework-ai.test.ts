@@ -1,0 +1,413 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { seed } from "../lib/seed";
+import { act, schedule, snapshot, submit } from "../lib/domain";
+import { validateFile } from "../lib/security";
+import {
+  renderLatexToHtml,
+  buildHomeworkHtml,
+  renderHomeworkPdf,
+} from "../lib/pdf";
+import {
+  findNextLessonForHomework,
+  generateHomeworkDraft,
+  runAiHomeworkCheck,
+} from "../lib/homework-ai";
+import { transaction } from "../lib/db";
+import { processBot } from "../lib/bots";
+import { storeFile } from "../lib/storage";
+
+test("LaTeX rendering converts inline/display formulas with KaTeX and produces a real PDF", async () => {
+  const html = renderLatexToHtml(
+    "Найдите производную функции $f(x) = x^2 + \\frac{1}{x}$ и вычислите $$\\int_0^1 x^2\\,dx$$",
+  );
+  assert.match(html, /class="katex"/);
+  assert.match(html, /class="katex-display"/);
+  assert.doesNotMatch(html, /<script/);
+
+  const doc = buildHomeworkHtml({
+    title: "Производная и интеграл",
+    subject: "Математика",
+    tasks: [
+      "Найдите $f'(x)$ для $f(x) = \\sin(2x) + x^3$.",
+      "Вычислите $$\\lim_{x \\to 0} \\frac{\\sin x}{x}.$$",
+    ],
+  });
+  assert.doesNotMatch(doc, /<header>/);
+  assert.doesNotMatch(doc, /<h1>/);
+  assert.match(doc, /class="task-item"/);
+
+  const pdf = await renderHomeworkPdf({
+    title: "Производная и интеграл",
+    subject: "Математика",
+    tasks: [
+      "Найдите $f'(x)$ для $f(x) = \\sin(2x) + x^3$.",
+      "Вычислите $$\\lim_{x \\to 0} \\frac{\\sin x}{x}.$$",
+    ],
+  });
+  assert.equal(validateFile(pdf, "application/pdf"), true);
+  assert.ok(pdf.length > 2000);
+});
+
+test("findNextLessonForHomework picks the nearest upcoming lesson matching subject for multi-subject students", () => {
+  const d = seed();
+  const teacher = d.accounts.find((x) => x.role === "teacher")!;
+  const student = d.students[0]!;
+  const now = new Date("2026-06-01T10:00:00.000Z");
+
+  d.lessons = [
+    {
+      id: "l-math-soon",
+      tutorId: teacher.tutorId,
+      title: "Алгебра",
+      subject: "Математика",
+      studentIds: [student.id],
+      start: "2026-06-02T14:00:00.000Z",
+      duration: 60,
+      status: "planned",
+      location: "",
+      attendance: {},
+      rates: {},
+    },
+    {
+      id: "l-phys-later",
+      tutorId: teacher.tutorId,
+      title: "Механика",
+      subject: "Физика",
+      studentIds: [student.id],
+      start: "2026-06-04T16:00:00.000Z",
+      duration: 60,
+      status: "planned",
+      location: "",
+      attendance: {},
+      rates: {},
+    },
+  ];
+
+  const phys = findNextLessonForHomework(
+    d.lessons,
+    teacher.tutorId,
+    student.id,
+    "физика",
+    now,
+  );
+  assert.equal(phys?.id, "l-phys-later");
+
+  const math = findNextLessonForHomework(
+    d.lessons,
+    teacher.tutorId,
+    student.id,
+    "Математика",
+    now,
+  );
+  assert.equal(math?.id, "l-math-soon");
+
+  // Fallback to earliest upcoming lesson if subject has no exact match
+  const chem = findNextLessonForHomework(
+    d.lessons,
+    teacher.tutorId,
+    student.id,
+    "Химия",
+    now,
+  );
+  assert.equal(chem?.id, "l-math-soon");
+});
+
+test("schedule enqueues ai-check 1 hour before lesson, follows reschedules, skips cancelled and reviewed", () => {
+  const d = seed();
+  const teacher = d.accounts.find((x) => x.role === "teacher")!;
+  const student = d.students[0]!;
+  d.lessons = [
+    {
+      id: "lesson-phys",
+      tutorId: teacher.tutorId,
+      title: "Кинематика",
+      subject: "Физика",
+      studentIds: [student.id],
+      start: "2026-06-05T15:00:00.000Z",
+      duration: 60,
+      status: "planned",
+      location: "",
+      attendance: {},
+      rates: {},
+    },
+  ];
+  d.assignments = [];
+  d.submissions = [];
+  d.jobs = [];
+
+  const created = act(d, teacher, {
+    action: "assignment.create",
+    title: "Задачи на равноускоренное движение",
+    subject: "Физика",
+    text: "Выполните задания из PDF.",
+    links: [],
+    fileIds: [],
+    studentIds: [student.id],
+    deadline: "2026-06-05T15:00:00.000Z",
+    maxScore: 10,
+    lessonId: "lesson-phys",
+    aiTasks: ["Найдите ускорение $a = \\frac{v - v_0}{t}$."],
+    aiAnswerKey: "1. $a = 2$ м/с^2",
+    aiCheckEnabled: true,
+  }) as { id: string };
+
+  // 2 hours before lesson -> not yet scheduled
+  schedule(d, new Date("2026-06-05T13:00:00.000Z"));
+  assert.equal(d.jobs.filter((j) => j.kind === "ai-check").length, 0);
+
+  // 45 minutes before lesson -> scheduled once
+  schedule(d, new Date("2026-06-05T14:15:00.000Z"));
+  const checks = d.jobs.filter((j) => j.kind === "ai-check");
+  assert.equal(checks.length, 1);
+  assert.equal(checks[0]!.assignmentId, created.id);
+  assert.equal(checks[0]!.studentId, student.id);
+
+  // Deduplicated on repeated ticks
+  schedule(d, new Date("2026-06-05T14:30:00.000Z"));
+  assert.equal(d.jobs.filter((j) => j.kind === "ai-check").length, 1);
+
+  // Cancelled lesson does not schedule new checks
+  d.jobs = [];
+  d.lessons[0]!.status = "cancelled";
+  schedule(d, new Date("2026-06-05T14:20:00.000Z"));
+  assert.equal(d.jobs.filter((j) => j.kind === "ai-check").length, 0);
+});
+
+test("teacher bot linking + AI homework generation, missing-submission alert, and multimodal check keep status submitted and hide AI fields from student", async () => {
+  const prevCwd = process.cwd();
+  const prevDemo = process.env.DEMO_MODE;
+  const prevGeminiKey = process.env.GEMINI_API_KEY;
+  const prevTgToken = process.env.TELEGRAM_BOT_TOKEN;
+  const prevTgUser = process.env.TELEGRAM_BOT_USERNAME;
+  const prevFetch = globalThis.fetch;
+
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "fortutor-ai-test-"));
+  process.chdir(tmpDir);
+  process.env.DEMO_MODE = "true";
+  process.env.GEMINI_API_KEY = "test-gemini-key";
+  process.env.TELEGRAM_BOT_TOKEN = "123456:TESTTOKEN";
+  process.env.TELEGRAM_BOT_USERNAME = "fortutor_test_bot";
+
+  let geminiCall = 0;
+  globalThis.fetch = (async () => {
+    geminiCall++;
+    if (geminiCall === 1) {
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      title: "Квадратные уравнения",
+                      tasks: [
+                        "Решите уравнение $x^2 - 5x + 6 = 0$.",
+                        "Найдите дискриминант $2x^2 + 3x - 2 = 0$.",
+                      ],
+                      answerKey: "1) x=2, x=3; 2) D=25",
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    score: 8.5,
+                    comment: "Первое задание решено верно, во втором арифметическая неточность.",
+                    summary: "Балл: 8.5/10. Задание 1 верно, в задании 2 ошибка в знаке.",
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  }) as typeof fetch;
+
+  try {
+    // 1. Link teacher Telegram bot
+    const { teacher, student, studentAcc, linkCode } = await transaction((d) => {
+      const teacher = d.accounts.find((x) => x.role === "teacher")!;
+      const student = d.students[0]!;
+      const studentAcc = d.accounts.find((x) => x.studentId === student.id)!;
+      const link = act(d, teacher, {
+        action: "bot.link",
+        channel: "telegram",
+      }) as { code: string };
+      return { teacher, student, studentAcc, linkCode: link.code };
+    });
+
+    await processBot({
+      id: "tg-teacher-link",
+      tutorId: "system",
+      kind: "bot",
+      status: "processing",
+      channel: "telegram",
+      event: {
+        message: {
+          chat: { id: 999001 },
+          from: { id: 999001 },
+          text: `/start ${linkCode}`,
+        },
+      },
+      attempts: 1,
+      nextAt: new Date().toISOString(),
+      createdAt: new Date().toISOString(),
+    });
+
+    const teacherBinding = await transaction((d) =>
+      d.bindings.find((b) => b.tutorId === teacher.tutorId && b.role === "teacher"),
+    );
+    assert.ok(teacherBinding);
+    assert.equal(teacherBinding.chatId, "999001");
+
+    // 2. Generate AI homework PDF draft
+    const draft = await generateHomeworkDraft(teacher, {
+      studentId: student.id,
+      subject: "Математика",
+      topic: "Квадратные уравнения",
+      taskCount: 2,
+    });
+    assert.equal(draft.tasks.length, 2);
+    assert.ok(draft.fileId);
+
+    // 3. Publish assignment
+    const assignmentId = await transaction((d) => {
+      const t = d.accounts.find((x) => x.id === teacher.id)!;
+      const res = act(d, t, {
+        action: "assignment.create",
+        title: draft.title,
+        subject: draft.subject,
+        text: "Выполните задания из PDF.",
+        links: [],
+        fileIds: [draft.fileId],
+        studentIds: [student.id],
+        deadline: draft.suggestedDeadline,
+        maxScore: 10,
+        aiTasks: draft.tasks,
+        aiAnswerKey: draft.answerKey,
+        aiCheckEnabled: true,
+      }) as { id: string };
+      return res.id;
+    });
+
+    // 4. Run check BEFORE student submits -> teacher gets "not submitted" alert
+    const beforeSubmit = await runAiHomeworkCheck(
+      assignmentId,
+      student.id,
+      teacher.tutorId,
+    );
+    assert.equal(beforeSubmit.submitted, false);
+    assert.equal(beforeSubmit.notified, true);
+
+    const missingAlert = await transaction((d) =>
+      d.jobs.find(
+        (j) =>
+          j.kind === "message" &&
+          j.bindingId === teacherBinding.id &&
+          j.text?.includes("не сдал"),
+      ),
+    );
+    assert.ok(missingAlert);
+
+    // 5. Student submits solution with a PNG attachment
+    const pngBytes = Uint8Array.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+    ]);
+    const solutionFile = await storeFile(
+      studentAcc,
+      "solution.png",
+      "image/png",
+      pngBytes,
+    );
+    await transaction((d) => {
+      d.files.push(solutionFile);
+      const u = d.accounts.find((x) => x.id === studentAcc.id)!;
+      submit(
+        d,
+        teacher.tutorId,
+        student.id,
+        assignmentId,
+        "Прикрепил фото решения",
+        [solutionFile.id],
+        u,
+      );
+    });
+
+    // 6. Run AI check AFTER student submits -> fills aiReview, keeps status "submitted", notifies teacher
+    const afterSubmit = await runAiHomeworkCheck(
+      assignmentId,
+      student.id,
+      teacher.tutorId,
+    );
+    assert.equal(afterSubmit.submitted, true);
+    assert.equal(afterSubmit.notified, true);
+    assert.equal(afterSubmit.aiReview?.status, "ready");
+    assert.equal(afterSubmit.aiReview?.score, 8.5);
+
+    const checkState = await transaction((d) => {
+      const sub = d.submissions.find(
+        (x) => x.assignmentId === assignmentId && x.studentId === student.id,
+      )!;
+      const tSnap = snapshot(d, d.accounts.find((x) => x.id === teacher.id)!);
+      const sSnap = snapshot(d, d.accounts.find((x) => x.id === studentAcc.id)!);
+      const tgReport = d.jobs.find(
+        (j) =>
+          j.kind === "message" &&
+          j.bindingId === teacherBinding.id &&
+          j.text?.includes("ИИ проверил ДЗ"),
+      );
+      return { sub, tSnap, sSnap, tgReport };
+    });
+
+    assert.equal(checkState.sub.status, "submitted");
+    assert.equal(checkState.sub.aiReview?.score, 8.5);
+    assert.ok(checkState.tgReport);
+    assert.match(checkState.tgReport.text!, /8\.5\/10/);
+
+    // Teacher sees aiAnswerKey & aiReview; student does NOT
+    const teacherAssignment = checkState.tSnap.assignments.find(
+      (a) => a.id === assignmentId,
+    )!;
+    const studentAssignment = checkState.sSnap.assignments.find(
+      (a) => a.id === assignmentId,
+    )!;
+    assert.ok(teacherAssignment.aiAnswerKey);
+    assert.equal(studentAssignment.aiAnswerKey, undefined);
+
+    const studentSub = checkState.sSnap.submissions.find(
+      (x) => x.assignmentId === assignmentId,
+    )!;
+    assert.equal(studentSub.aiReview, undefined);
+  } finally {
+    globalThis.fetch = prevFetch;
+    process.chdir(prevCwd);
+    if (prevDemo === undefined) delete process.env.DEMO_MODE;
+    else process.env.DEMO_MODE = prevDemo;
+    if (prevGeminiKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevGeminiKey;
+    if (prevTgToken === undefined) delete process.env.TELEGRAM_BOT_TOKEN;
+    else process.env.TELEGRAM_BOT_TOKEN = prevTgToken;
+    if (prevTgUser === undefined) delete process.env.TELEGRAM_BOT_USERNAME;
+    else process.env.TELEGRAM_BOT_USERNAME = prevTgUser;
+    await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+});

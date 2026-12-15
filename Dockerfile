@@ -11,10 +11,12 @@ RUN pnpm run build
 
 FROM node:24-alpine AS web
 WORKDIR /app
-ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000
+RUN apk add --no-cache chromium
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000 CHROMIUM_PATH=/usr/bin/chromium-browser
 COPY --from=build --chown=node:node /app/.next/standalone ./
 COPY --from=build --chown=node:node /app/.next/static ./.next/static
 COPY --from=build --chown=node:node /app/public ./public
+COPY --from=dependencies --chown=node:node /app/node_modules/katex/dist ./node_modules/katex/dist
 COPY --chown=node:node certs ./certs
 USER node
 EXPOSE 3000

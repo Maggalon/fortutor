@@ -61,6 +61,20 @@ export async function storeFile(
     createdAt: new Date().toISOString(),
   };
 }
+export async function readStoredFile(f: StoredFile): Promise<Buffer> {
+  if (demoMode()) {
+    return readFile(path.join(process.cwd(), ".data", "uploads", f.id));
+  }
+  const response = await client().send(
+    new GetObjectCommand({
+      Bucket: process.env.S3_BUCKET,
+      Key: f.key,
+    }),
+  );
+  const bytes = await response.Body?.transformToByteArray();
+  assert(bytes, "Не удалось прочитать файл из хранилища");
+  return Buffer.from(bytes);
+}
 export async function downloadFile(f: StoredFile) {
   if (demoMode())
     return new Response(

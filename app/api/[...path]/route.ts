@@ -19,7 +19,7 @@ import {
   paymentHistory,
   processPayment,
 } from "@/lib/billing";
-import { assertSubscription, subscriptionView } from "@/lib/subscription";
+import { assertSubscription, subscriptionView, saasEnabled } from "@/lib/subscription";
 import { enqueueBotEvent } from "@/lib/bot-events";
 import { AppError, assert, hashToken, safeEqual } from "@/lib/security";
 import {
@@ -28,9 +28,14 @@ import {
   prepareUpload,
   verifyUpload,
 } from "@/lib/storage";
+import {
+  generateHomeworkDraft,
+  runAiHomeworkCheck,
+  checkHomeworkSchema,
+} from "@/lib/homework-ai";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 90;
 type Context = { params: Promise<{ path: string[] }> };
 function failure(e: unknown) {
   if (e instanceof ZodError)
@@ -75,7 +80,8 @@ export async function GET(req: NextRequest, ctx: Context) {
         await userTransaction(raw, (d, u) => snapshot(d, u)),
         { headers: { "Cache-Control": "private, no-store" } },
       );
-    if (p === "billing")
+    if (p === "billing") {
+      assert(saasEnabled(), "Подписки отключены", 404);
       return Response.json(
         await userTransaction(raw, (d, u) => {
           assert(
@@ -90,6 +96,7 @@ export async function GET(req: NextRequest, ctx: Context) {
         }),
         { headers: { "Cache-Control": "private, no-store" } },
       );
+    }
     if (p === "export") {
       const data = await userTransaction(raw, (d, u) => {
         assert(u.role === "teacher", "Экспорт доступен преподавателю", 403);
@@ -123,6 +130,7 @@ export async function POST(req: NextRequest, ctx: Context) {
   try {
     const p = (await ctx.params).path.join("/");
     if (p === "webhooks/yookassa") {
+      assert(saasEnabled(), "Подписки отключены", 404);
       assert(!demoMode(), "Оплата требует PostgreSQL", 503);
       await billingWebhook(await json(req));
       return Response.json({ ok: true });
@@ -217,6 +225,7 @@ export async function POST(req: NextRequest, ctx: Context) {
     }
     const raw = await sessionToken();
     if (p === "billing/checkout") {
+      assert(saasEnabled(), "Подписки отключены", 404);
       const u = await userTransaction(raw, (d, u) => {
         assert(u.role === "teacher", "Подпиской управляет преподаватель", 403);
         assert(
@@ -229,6 +238,7 @@ export async function POST(req: NextRequest, ctx: Context) {
       return Response.json(await checkout(u, await json(req)));
     }
     if (p === "billing/cancel") {
+      assert(saasEnabled(), "Подписки отключены", 404);
       await userTransaction(raw, (d, u) => {
         assert(u.role === "teacher", "Подпиской управляет преподаватель", 403);
         cancelAutoRenew(d, u.tutorId);
@@ -236,6 +246,7 @@ export async function POST(req: NextRequest, ctx: Context) {
       return Response.json({ ok: true });
     }
     if (p === "billing/check") {
+      assert(saasEnabled(), "Подписки отключены", 404);
       const input = await json(req);
       const pending = await userTransaction(raw, (d, u) => {
         assert(u.role === "teacher", "Подпиской управляет преподаватель", 403);
@@ -260,6 +271,47 @@ export async function POST(req: NextRequest, ctx: Context) {
       return Response.json(
         await userTransaction(raw, (d, u) => act(d, u, input)),
       );
+    }
+    if (p === "homework/generate") {
+      const input = await json(req);
+      const u = await userTransaction(raw, (d, u) => {
+        assert(
+          u.role === "teacher",
+          "Генерация ДЗ доступна только преподавателю",
+          403,
+        );
+        assertSubscription(d, u.tutorId);
+        assert(
+          limit(d, `homework-generate:${u.id}`, 15, 5, u.tutorId),
+          "Слишком много генераций подряд. Подождите пару минут.",
+          429,
+        );
+        return u;
+      });
+      return Response.json(await generateHomeworkDraft(u, input));
+    }
+    if (p === "homework/check") {
+      const input = checkHomeworkSchema.parse(await json(req));
+      const u = await userTransaction(raw, (d, u) => {
+        assert(
+          u.role === "teacher",
+          "Проверка ДЗ доступна только преподавателю",
+          403,
+        );
+        assertSubscription(d, u.tutorId);
+        assert(
+          limit(d, `homework-check:${u.id}`, 25, 5, u.tutorId),
+          "Слишком много проверок подряд. Подождите пару минут.",
+          429,
+        );
+        return u;
+      });
+      const result = await runAiHomeworkCheck(
+        input.assignmentId,
+        input.studentId,
+        u.tutorId,
+      );
+      return Response.json({ ok: true, ...result });
     }
     if (p === "files/presign") {
       assert(!demoMode(), "В демонстрации используется локальная загрузка");
