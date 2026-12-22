@@ -63,11 +63,12 @@ export interface Material {
   id: string;
   tutorId: string;
   subject: (typeof materialSubjects)[number];
-  topic: string;
   kind: (typeof materialKinds)[number];
   title: string;
-  text: string;
-  url: string;
+  // Content saved before the file-only editor.
+  topic?: string;
+  text?: string;
+  url?: string;
   fileIds: string[];
   updatedAt: string;
 }

@@ -100,12 +100,14 @@ export function StudentsPick({
 }
 export function FilesUpload({
   initialFiles = [],
+  single = false,
   onFiles,
   demo,
   onBusy,
 }: {
   onFiles: (ids: string[]) => void;
   initialFiles?: { id: string; name: string }[];
+  single?: boolean;
   demo: boolean;
   onBusy: (value: boolean) => void;
 }) {
@@ -117,7 +119,7 @@ export function FilesUpload({
     setBusy(true);
     onBusy(true);
     setError("");
-    const next = [...files];
+    const next = single ? [] : [...files];
     try {
       if (next.length + list.length > 10) throw new Error("Не более 10 файлов");
       for (const file of Array.from(list)) {
@@ -162,8 +164,10 @@ export function FilesUpload({
       setFiles(next);
       onFiles(next.map((f) => f.id));
     } catch (e) {
-      setFiles(next);
-      onFiles(next.map((f) => f.id));
+      if (!single) {
+        setFiles(next);
+        onFiles(next.map((f) => f.id));
+      }
       setError((e as Error).message);
     } finally {
       setBusy(false);
@@ -172,17 +176,28 @@ export function FilesUpload({
   }
   return (
     <div className="field">
-      <span>Вложения</span>
+      <span>{single ? "Файл" : "Вложения"}</span>
       <label className="upload">
         <UploadSimple size={24} />
-        <span>{busy ? "Загрузка…" : "Выберите фото или документ"}</span>
+        <span>
+          {busy
+            ? "Загрузка…"
+            : !single
+              ? "Выберите фото или документ"
+              : files.length
+                ? "Заменить файл"
+                : "Загрузить файл"}
+        </span>
         <small>JPG, PNG, PDF · до 20 МБ</small>
         <input
           type="file"
           accept="image/jpeg,image/png,application/pdf"
-          multiple
+          multiple={!single}
           disabled={busy}
-          onChange={(e) => void upload(e.target.files)}
+          onChange={(e) => {
+            if (e.target.files?.length) void upload(e.target.files);
+            e.target.value = "";
+          }}
         />
       </label>
       {files.map((f) => (
@@ -191,6 +206,7 @@ export function FilesUpload({
           <button
             type="button"
             className="text-button"
+            disabled={busy}
             onClick={() => {
               const next = files.filter((x) => x.id !== f.id);
               setFiles(next);

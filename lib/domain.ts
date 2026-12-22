@@ -32,11 +32,8 @@ export const actionSchema = z.discriminatedUnion("action", [
     id: text.optional(),
     title: text,
     subject: z.enum(materialSubjects),
-    topic: text,
     kind: z.enum(materialKinds),
-    text: z.string().trim().max(30000).default(""),
-    url: z.union([z.httpUrl().max(2048), z.literal("")]).default(""),
-    fileIds: z.array(text).max(10).default([]),
+    fileIds: z.array(text).max(10),
   }),
   z.object({ action: z.literal("material.delete"), id: text }),
   z.object({ action: z.literal("student.create"), ...baseStudent }),
@@ -350,12 +347,20 @@ export function act(d: Database, u: Account, input: unknown) {
   switch (a.action) {
     case "material.save": {
       const { action, id: key, ...fields } = a;
-      assert(fields.text || fields.url || fields.fileIds.length, "Добавьте текст, ссылку или файл");
+      const previous = key ? owned(d.materials, u, key) : undefined;
+      assert(
+        fields.fileIds.length || previous?.text || previous?.url,
+        "Загрузите файл",
+      );
+      assert(
+        fields.fileIds.length <= Math.max(1, previous?.fileIds.length ?? 0),
+        "Для каждого файла создайте отдельный материал",
+      );
       filesAllowed(d, u, fields.fileIds);
       for (const fid of fields.fileIds)
         assert(owned(d.files, u, fid).ownerId === u.id, "Выберите файл преподавателя", 403);
       const item = { ...fields, id: key ?? id(), tutorId: u.tutorId, updatedAt: stamp };
-      if (key) Object.assign(owned(d.materials, u, key), item);
+      if (previous) Object.assign(previous, item);
       else d.materials.push(item);
       return { id: item.id };
     }

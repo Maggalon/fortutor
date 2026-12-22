@@ -1,51 +1,28 @@
 import styles from "./library.module.css";
 import { useState } from "react";
+import dynamic from "next/dynamic";
 import {
-  Atom,
-  Function as FunctionIcon,
-  CaretRight,
-  LinkSimple,
-  Paperclip,
+  ArrowUpRight,
+  DownloadSimple,
+  FilePdf,
+  File,
+  PencilSimple,
+  Trash,
 } from "@phosphor-icons/react";
+import { MaterialIcon } from "./material-icon";
 import {
   materialKinds,
   materialSubjects,
   type Material,
   type Snapshot,
 } from "@/lib/types";
-import { countRu } from "@/lib/shared";
-import { mathTopics } from "@/lib/library";
 import { FilesUpload, type Mutate } from "./forms";
-import {
-  Badge,
-  CreateButton,
-  Empty,
-  Field,
-  FileLinks,
-  Modal,
-  SectionHead,
-} from "./ui";
+import { Badge, CreateButton, Empty, Field, Modal, SectionHead } from "./ui";
 
-const suggestions = {
-  Математика: mathTopics,
-  Физика: [
-    "Кинематика",
-    "Динамика",
-    "Законы сохранения",
-    "Статика",
-    "Колебания",
-    "Волны",
-    "Молекулярная физика",
-    "Термодинамика",
-    "Электростатика",
-    "Постоянный ток",
-    "Магнитное поле",
-    "Электромагнитная индукция",
-    "Оптика",
-    "Квантовая физика",
-    "Ядерная физика",
-  ],
-};
+const PdfReader = dynamic(() => import("./pdf-reader"), {
+  ssr: false,
+  loading: () => <div className={styles.pages}>Открываем PDF…</div>,
+});
 type Subject = Material["subject"];
 type Dialog =
   { mode: "new" } | { mode: "read" | "edit" | "delete"; item: Material };
@@ -59,21 +36,26 @@ type Props = {
 export default function Library({ s, mutate, query, clearQuery }: Props) {
   const teacher = s.user.role === "teacher";
   const [subject, setSubject] = useState<Subject | "">(""),
-    [topic, setTopic] = useState(""),
+    [selectedPdf, setSelectedPdf] = useState<string>(),
     [kind, setKind] = useState(""),
     [dialog, setDialog] = useState<Dialog | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const items = s.materials.filter((m) => !subject || m.subject === subject);
-  const topics = Array.from(new Set(items.map((m) => m.topic))).sort((a, b) =>
-    a.localeCompare(b, "ru"),
-  );
+  const files = new Map(s.files.map((f) => [f.id, f]));
   const visible = items
     .filter(
       (m) =>
         (!kind || m.kind === kind) &&
-        (!topic || m.topic === topic) &&
-        [m.title, m.subject, m.topic, m.kind, m.text, m.url]
+        [
+          m.title,
+          m.subject,
+          m.topic,
+          m.kind,
+          m.text,
+          m.url,
+          ...m.fileIds.map((id) => files.get(id)?.name),
+        ]
           .join(" ")
           .toLowerCase()
           .includes(query.trim().toLowerCase()),
@@ -81,12 +63,12 @@ export default function Library({ s, mutate, query, clearQuery }: Props) {
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   function reset(next: Subject | "" = "") {
     setSubject(next);
-    setTopic("");
     setKind("");
     clearQuery();
   }
   function show(next: Dialog | null) {
     setError("");
+    setSelectedPdf(undefined);
     setDialog(next);
   }
   async function submit(data: Record<string, unknown>) {
@@ -96,8 +78,6 @@ export default function Library({ s, mutate, query, clearQuery }: Props) {
       await mutate(data);
       if (data.action === "material.save")
         reset(subject ? (data.subject as Subject) : "");
-      else if (items.filter((m) => m.topic === topic).length === 1)
-        setTopic("");
       show(null);
     } catch (e) {
       setError((e as Error).message);
@@ -106,6 +86,10 @@ export default function Library({ s, mutate, query, clearQuery }: Props) {
     }
   }
   const item = dialog && dialog.mode !== "new" ? dialog.item : undefined;
+  const attachments = item?.fileIds.flatMap((id) => files.get(id) ?? []) ?? [];
+  const pdfs = attachments.filter((f) => f.mime === "application/pdf");
+  const pdf = pdfs.find((f) => f.id === selectedPdf) ?? pdfs[0];
+  const reading = dialog?.mode === "read" && pdf;
   return (
     <>
       <div className={styles.heading}>
@@ -144,16 +128,6 @@ export default function Library({ s, mutate, query, clearQuery }: Props) {
           ))}
         </div>
         <select
-          aria-label="Тема"
-          value={topic}
-          onChange={(e) => setTopic(e.target.value)}
-        >
-          <option value="">Все темы</option>
-          {topics.map((t) => (
-            <option key={t}>{t}</option>
-          ))}
-        </select>
-        <select
           aria-label="Тип материала"
           value={kind}
           onChange={(e) => setKind(e.target.value)}
@@ -164,41 +138,34 @@ export default function Library({ s, mutate, query, clearQuery }: Props) {
           ))}
         </select>
       </div>
-      <section className="panel">
+      <section className={visible.length ? styles.grid : "panel"}>
         {visible.map((m) => {
-          const Icon = m.subject === "Математика" ? FunctionIcon : Atom;
+          const first = files.get(m.fileIds[0]);
+          const isPdf = first?.mime === "application/pdf";
+          const Icon = isPdf ? FilePdf : File;
           return (
             <button
-              className={styles.row}
+              className={styles.card}
               key={m.id}
               onClick={() => show({ mode: "read", item: m })}
             >
-              <Icon size={26} weight="duotone" />
-              <span>
+              <MaterialIcon item={m} fileName={first?.name ?? ""} />
+              <span className={styles.info}>
+                <span className={styles.meta}>
+                  {m.subject} · {m.kind}
+                </span>
                 <strong>{m.title}</strong>
-                <small>
-                  {m.subject} · {m.topic} ·{" "}
-                  {new Date(m.updatedAt).toLocaleDateString("ru-RU")}
-                </small>
+                <span className={styles.open}>
+                  <Icon size={20} />
+                  {isPdf ? "Открыть PDF" : "Открыть материал"}
+                  <ArrowUpRight size={17} />
+                </span>
               </span>
-              <Badge>{m.kind}</Badge>
-              {m.url && <LinkSimple size={17} aria-label="Ссылка" />}
-              {!!m.fileIds.length && (
-                <Paperclip
-                  size={17}
-                  aria-label={countRu(m.fileIds.length, [
-                    "файл",
-                    "файла",
-                    "файлов",
-                  ])}
-                />
-              )}
-              <CaretRight size={16} />
             </button>
           );
         })}
         {!visible.length &&
-          (query || kind || topic ? (
+          (query || kind ? (
             <Empty
               title="Материалы не найдены"
               action={
@@ -216,7 +183,7 @@ export default function Library({ s, mutate, query, clearQuery }: Props) {
               }
               detail={
                 teacher
-                  ? "Добавьте конспект, подборку задач или ссылку на разбор."
+                  ? "Загрузите конспект или подборку задач."
                   : "Материалы появятся здесь, когда преподаватель их добавит."
               }
             />
@@ -224,6 +191,7 @@ export default function Library({ s, mutate, query, clearQuery }: Props) {
       </section>
       {dialog && (
         <Modal
+          className={reading ? styles.reader : undefined}
           title={
             dialog.mode === "new"
               ? "Новый материал"
@@ -231,7 +199,7 @@ export default function Library({ s, mutate, query, clearQuery }: Props) {
                 ? "Редактирование"
                 : dialog.mode === "delete"
                   ? "Удалить материал?"
-                  : "Материал"
+                  : dialog.item.title
           }
           onClose={() => {
             if (!busy) show(null);
@@ -239,9 +207,54 @@ export default function Library({ s, mutate, query, clearQuery }: Props) {
         >
           {dialog.mode === "read" && (
             <article className={styles.detail}>
-              <Badge>{dialog.item.kind}</Badge> {dialog.item.subject} ·{" "}
-              {dialog.item.topic}
-              <h3>{dialog.item.title}</h3>
+              <div className={styles.detailsBar}>
+                <Badge>{dialog.item.kind}</Badge>
+                <span>{dialog.item.subject}</span>
+                {pdfs.length > 1 && (
+                  <select
+                    aria-label="Выберите PDF"
+                    value={pdf?.id}
+                    onChange={(e) => setSelectedPdf(e.target.value)}
+                  >
+                    {pdfs.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {pdf && (
+                  <a
+                    className={styles.download}
+                    href={"/api/files/" + pdf.id}
+                    download
+                  >
+                    <DownloadSimple size={18} />
+                    Скачать PDF
+                  </a>
+                )}
+                {teacher && (
+                  <>
+                    <button
+                      className="icon-button"
+                      title="Изменить"
+                      aria-label="Изменить"
+                      onClick={() => show({ ...dialog, mode: "edit" })}
+                    >
+                      <PencilSimple size={18} />
+                    </button>
+                    <button
+                      className="icon-button"
+                      title="Удалить"
+                      aria-label="Удалить"
+                      onClick={() => show({ ...dialog, mode: "delete" })}
+                    >
+                      <Trash size={18} />
+                    </button>
+                  </>
+                )}
+              </div>
+              {pdf && <PdfReader key={pdf.id} fileId={pdf.id} />}
               {dialog.item.text && <p>{dialog.item.text}</p>}
               {dialog.item.url && (
                 <p>
@@ -250,23 +263,15 @@ export default function Library({ s, mutate, query, clearQuery }: Props) {
                   </a>
                 </p>
               )}
-              <FileLinks ids={dialog.item.fileIds} files={s.files} />
-              {teacher && (
-                <div className="form-actions">
-                  <button
-                    className="danger-button"
-                    onClick={() => show({ ...dialog, mode: "delete" })}
-                  >
-                    Удалить
-                  </button>
-                  <button
-                    className="primary"
-                    onClick={() => show({ ...dialog, mode: "edit" })}
-                  >
-                    Изменить
-                  </button>
-                </div>
-              )}
+              {attachments
+                .filter((f) => f.mime !== "application/pdf")
+                .map((f) => (
+                  <p key={f.id}>
+                    <a href={"/api/files/" + f.id} download>
+                      <DownloadSimple size={16} /> {f.name}
+                    </a>
+                  </p>
+                ))}
             </article>
           )}
           {teacher && dialog.mode === "delete" && (
@@ -299,7 +304,6 @@ export default function Library({ s, mutate, query, clearQuery }: Props) {
               s={s}
               item={item}
               initialSubject={item?.subject || subject || materialSubjects[0]}
-              topic={item?.topic ?? topic}
               kind={item?.kind || kind}
               busy={busy}
               submit={submit}
@@ -320,7 +324,6 @@ function Editor({
   s,
   item,
   initialSubject,
-  topic,
   kind,
   busy,
   submit,
@@ -328,23 +331,19 @@ function Editor({
   s: Snapshot;
   item?: Material;
   initialSubject: Subject;
-  topic: string;
   kind: string;
   busy: boolean;
   submit: (data: Record<string, unknown>) => Promise<void>;
 }) {
-  const [subject, setSubject] = useState(initialSubject),
-    [fileIds, setFileIds] = useState(item?.fileIds ?? []),
+  const [fileIds, setFileIds] = useState(item?.fileIds ?? []),
     [uploading, setUploading] = useState(false);
-  const topics = new Set([
-    ...suggestions[subject],
-    ...s.materials.filter((m) => m.subject === subject).map((m) => m.topic),
-  ]);
+  const canSave =
+    !busy && !uploading && !!(fileIds.length || item?.text || item?.url);
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        if (!busy && !uploading)
+        if (canSave)
           void submit({
             action: "material.save",
             id: item?.id,
@@ -365,11 +364,7 @@ function Editor({
       </Field>
       <div className="form-grid">
         <Field label="Предмет">
-          <select
-            name="subject"
-            value={subject}
-            onChange={(e) => setSubject(e.target.value as Subject)}
-          >
+          <select name="subject" defaultValue={initialSubject}>
             {materialSubjects.map((v) => (
               <option key={v}>{v}</option>
             ))}
@@ -383,48 +378,15 @@ function Editor({
           </select>
         </Field>
       </div>
-      <Field label="Тема">
-        <input
-          name="topic"
-          list="material-topics"
-          placeholder="Выберите или введите тему"
-          defaultValue={topic}
-          maxLength={200}
-          required
-          pattern=".*\S.*"
-        />
-        <datalist id="material-topics">
-          {Array.from(topics, (t) => (
-            <option key={t} value={t} />
-          ))}
-        </datalist>
-      </Field>
       <FilesUpload
+        single={(item?.fileIds.length ?? 0) <= 1}
         demo={s.demo}
         initialFiles={s.files.filter((f) => fileIds.includes(f.id))}
         onFiles={setFileIds}
         onBusy={setUploading}
       />
-      <Field label="Текст" hint="Достаточно файла, текста или ссылки.">
-        <textarea
-          name="text"
-          rows={6}
-          defaultValue={item?.text}
-          maxLength={30000}
-        />
-      </Field>
-      <Field label="Ссылка">
-        <input
-          name="url"
-          type="url"
-          pattern="https?://.+"
-          placeholder="https://"
-          defaultValue={item?.url}
-          maxLength={2048}
-        />
-      </Field>
       <div className="form-actions">
-        <button className="primary" disabled={busy || uploading}>
+        <button className="primary" disabled={!canSave}>
           {busy ? "Сохранение…" : item ? "Сохранить" : "Опубликовать"}
         </button>
       </div>

@@ -26,6 +26,7 @@ import { AppError, assert, hashToken, safeEqual } from "@/lib/security";
 import {
   storeFile,
   downloadFile,
+  readStoredFile,
   prepareUpload,
   verifyUpload,
 } from "@/lib/storage";
@@ -117,10 +118,28 @@ export async function GET(req: NextRequest, ctx: Context) {
     }
     if (p.startsWith("files/")) {
       const fid = p.slice(6);
+      const preview = req.nextUrl.searchParams.get("preview") === "1";
       const f = await userTransaction(raw, (d, u) => {
         assert(canReadFile(d, u, fid), "Файл не найден", 404);
-        return d.files.find((x) => x.id === fid)!;
+        const file = d.files.find((x) => x.id === fid && x.tutorId === u.tutorId)!;
+        if (preview)
+          assert(
+            file.mime === "application/pdf" &&
+              d.materials.some((m) => m.tutorId === u.tutorId && m.fileIds.includes(fid)),
+            "PDF не найден в библиотеке",
+            404,
+          );
+        return file;
       });
+      // Serve PDF.js same-origin bytes even when downloads redirect to S3.
+      if (preview)
+        return new Response(new Uint8Array(await readStoredFile(f)), {
+          headers: {
+            "Content-Type": "application/pdf",
+            "Content-Disposition": "inline",
+            "Cache-Control": "private, no-store",
+          },
+        });
       return downloadFile(f);
     }
     throw new AppError("Не найдено", 404);
