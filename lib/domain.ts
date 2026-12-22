@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { materialKinds, materialSubjects } from "./types";
 import type {
   Account,
   Database,
@@ -26,6 +27,18 @@ const baseStudent = {
   note: z.string().max(3000).default(""),
 };
 export const actionSchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("material.save"),
+    id: text.optional(),
+    title: text,
+    subject: z.enum(materialSubjects),
+    topic: text,
+    kind: z.enum(materialKinds),
+    text: z.string().trim().max(30000).default(""),
+    url: z.union([z.httpUrl().max(2048), z.literal("")]).default(""),
+    fileIds: z.array(text).max(10).default([]),
+  }),
+  z.object({ action: z.literal("material.delete"), id: text }),
   z.object({ action: z.literal("student.create"), ...baseStudent }),
   z.object({ action: z.literal("student.update"), id: text, ...baseStudent }),
   z.object({ action: z.literal("student.invite"), id: text }),
@@ -195,6 +208,9 @@ export function canReadFile(d: Database, u: Account, fileId: string) {
     (u.role === "teacher" ||
       f.ownerId === u.id ||
       f.ownerId === u.studentId ||
+      d.materials.some(
+        (m) => m.tutorId === u.tutorId && m.fileIds.includes(fileId),
+      ) ||
       d.assignments.some(
         (a) =>
           a.studentIds.includes(u.studentId ?? "") &&
@@ -262,6 +278,7 @@ export function snapshot(d: Database, u: Account): Snapshot {
       )
       .map(({ chatId: _, userId: __, ...b }) => b),
     reports: teacher ? mine(d.reports) : [],
+    materials: mine(d.materials),
     jobs: teacher
       ? mine(d.jobs).map(({ id, kind, status, error, createdAt }) => ({
           id,
@@ -331,6 +348,22 @@ export function act(d: Database, u: Account, input: unknown) {
     list.forEach((s) => owned(d.students, u, s));
   };
   switch (a.action) {
+    case "material.save": {
+      const { action, id: key, ...fields } = a;
+      assert(fields.text || fields.url || fields.fileIds.length, "Добавьте текст, ссылку или файл");
+      filesAllowed(d, u, fields.fileIds);
+      for (const fid of fields.fileIds)
+        assert(owned(d.files, u, fid).ownerId === u.id, "Выберите файл преподавателя", 403);
+      const item = { ...fields, id: key ?? id(), tutorId: u.tutorId, updatedAt: stamp };
+      if (key) Object.assign(owned(d.materials, u, key), item);
+      else d.materials.push(item);
+      return { id: item.id };
+    }
+    case "material.delete": {
+      const item = owned(d.materials, u, a.id);
+      d.materials.splice(d.materials.indexOf(item), 1);
+      return {};
+    }
     case "student.create": {
       const s = {
         ...a,

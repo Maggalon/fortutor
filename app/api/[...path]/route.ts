@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { cookies } from "next/headers";
 import { ZodError } from "zod";
+import { generatePractice, practiceSchema } from "@/lib/practice-ai";
 import { transaction, demoMode, pool } from "@/lib/db";
 import { act, snapshot, now, canReadFile } from "@/lib/domain";
 import {
@@ -272,6 +273,21 @@ export async function POST(req: NextRequest, ctx: Context) {
       return Response.json(
         await userTransaction(raw, (d, u) => act(d, u, input)),
       );
+    }
+    if (p === "practice/generate") {
+      const body = await json(req);
+      const input = await userTransaction(raw, (d, u) => {
+        assert(u.role === "teacher", "Практика доступна только преподавателю", 403);
+        assertSubscription(d, u.tutorId);
+        const params = practiceSchema.parse(body);
+        assert(
+          limit(d, `practice:${u.id}`, 5, 5, u.tutorId),
+          "Можно создать пять тренировок за пять минут. Попробуйте позже.",
+          429,
+        );
+        return params;
+      });
+      return Response.json(await generatePractice(input));
     }
     if (p === "homework/generate") {
       const input = await json(req);

@@ -10,41 +10,55 @@
   font-weight: 600 800;
   font-display: swap;
 }
+/* Василёк · docs/posle/README.md */
 :root {
-  --canvas: #fafbf9;
+  --paper: #faf9f5;
+  --ink: #18213d;
+  --ultramarine: #183bbc;
+  --sky: #b9d7f2;
+  --marker: #ffe968;
+  --graphite: #74736f;
+
+  --canvas: var(--paper);
   --surface: #fff;
-  --subtle: #f4f6f2;
-  --text: #25312a;
-  --muted: #727d74;
-  --border: #e7ebe4;
-  --accent: #3c624d;
-  --accent-hover: #2e4f3c;
-  --accent-soft: #edf3eb;
-  --green: #3c624d;
-  --amber: #916423;
-  --amber-soft: #fbf4e7;
+  --subtle: #f0f4fa;
+  --text: var(--ink);
+  --muted: color-mix(in srgb, var(--graphite) 78%, var(--ink));
+  --border: var(--sky);
+  --accent: var(--ultramarine);
+  --accent-hover: #102c97;
+  --accent-soft: #e4effb;
+  --on-accent: #fff;
+  --green: var(--accent);
+  --amber: #70520c;
+  --amber-soft: #fff5b9;
   --red: #a44040;
   --red-soft: #fbeeee;
-  --shadow: 0 12px 60px rgba(32, 52, 40, 0.12);
+  --shadow: 0 12px 60px rgba(24, 33, 61, 0.12);
   color-scheme: light;
 }
 [data-theme="dark"] {
-  --canvas: #171d19;
-  --surface: #202722;
-  --subtle: #282f29;
-  --text: #e3eae2;
-  --muted: #a7b3a8;
-  --border: #343e35;
-  --accent: #a1c6a7;
-  --accent-hover: #b8d4ba;
-  --accent-soft: #2b3a2d;
-  --green: #a1c6a7;
-  --amber: #e2bf7f;
-  --amber-soft: #3b3324;
+  --canvas: #101629;
+  --surface: var(--ink);
+  --subtle: #202b49;
+  --text: var(--paper);
+  --muted: #b3bdd3;
+  --border: #394b73;
+  --accent: #a7c3ff;
+  --accent-hover: var(--sky);
+  --accent-soft: #243860;
+  --on-accent: var(--ink);
+  --green: var(--accent);
+  --amber: var(--marker);
+  --amber-soft: #423b22;
   --red: #eeaaaa;
   --red-soft: #422a2a;
-  --shadow: 0 12px 60px rgba(0, 0, 0, 0.3);
+  --shadow: 0 12px 60px rgba(6, 10, 25, 0.35);
   color-scheme: dark;
+}
+::selection {
+  color: var(--ink);
+  background: var(--marker);
 }
 * {
   box-sizing: border-box;
@@ -153,6 +167,10 @@ h4,
 p {
   margin: 0;
 }
+h1,
+h2 {
+  color: var(--accent);
+}
 h1 {
   font-size: 32px;
   font-weight: 600;
@@ -187,22 +205,14 @@ small {
   overflow-wrap: anywhere;
 }
 .primary {
-  color: #fff;
-  background: #3c624d;
-  border-color: #3c624d;
+  color: var(--on-accent);
+  background: var(--accent);
+  border-color: var(--accent);
   font-weight: 600;
 }
 .primary:hover {
-  background: #2e4f3c;
-  border-color: #2e4f3c;
-}
-[data-theme="dark"] .primary {
-  color: #15231a;
-  background: var(--accent);
-  border-color: var(--accent);
-}
-[data-theme="dark"] .primary:hover {
   background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 .text-button {
   padding: 0;
@@ -264,9 +274,9 @@ small {
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  background: #e9eddf;
-  border: 1px solid rgba(50, 65, 46, 0.04);
-  color: #586a49;
+  background: var(--accent-soft);
+  border: 1px solid var(--border);
+  color: var(--accent);
   border-radius: 50%;
   font-size: 12px;
   font-weight: 600;
@@ -285,32 +295,16 @@ small {
   gap: 5px;
 }
 .tone-1 {
-  background: #e7ebe9;
-  color: #496255;
+  background: var(--sky);
+  color: var(--ink);
 }
 .tone-2 {
-  background: #f0e9e0;
-  color: #7a6250;
+  background: var(--amber-soft);
+  color: var(--amber);
 }
 .tone-3 {
-  background: #e8e9f0;
-  color: #5c637e;
-}
-[data-theme="dark"] .avatar {
-  background: #374436;
-  color: #c0d5b2;
-}
-[data-theme="dark"] .tone-1 {
-  background: #35443f;
-  color: #bdd1c8;
-}
-[data-theme="dark"] .tone-2 {
-  background: #4b3f35;
-  color: #dcc4aa;
-}
-[data-theme="dark"] .tone-3 {
-  background: #393d4b;
-  color: #c4cadf;
+  background: var(--subtle);
+  color: var(--text);
 }
 .loading {
   display: flex;
@@ -336,7 +330,7 @@ small {
   text-decoration: none;
 }
 .brand-mark {
-  background: #3c624d;
+  background: var(--ultramarine);
   color: #fff;
   display: grid;
   place-items: center;
@@ -1739,7 +1733,7 @@ td button {
   overflow: auto;
 }
 .modal::backdrop {
-  background: rgba(18, 32, 24, 0.35);
+  background: rgba(24, 33, 61, 0.35);
   backdrop-filter: blur(3px);
 }
 .modal-head {
@@ -2324,12 +2318,12 @@ td button {
     position: fixed;
     inset: 0;
     z-index: 19;
-    background: rgba(18, 32, 24, 0.35);
+    background: rgba(24, 33, 61, 0.35);
     border: 0;
     border-radius: 0;
   }
   .sidebar-overlay:hover {
-    background: rgba(18, 32, 24, 0.35);
+    background: rgba(24, 33, 61, 0.35);
   }
   .workspace {
     margin-left: 0;

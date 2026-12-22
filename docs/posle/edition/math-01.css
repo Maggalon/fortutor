@@ -1,0 +1,47 @@
+.cover h1{font-size:30pt;line-height:1.04;margin:4mm 0 5mm}
+.cover img{object-position:center 55%}
+main{display:flow-root;font:11.35pt/1.39 Georgia}
+main h1{font-size:23pt;margin:5mm 0 4mm}
+main h2{font-size:15pt;line-height:1.16;margin:4mm 0 2mm}
+main p+p{margin-top:2.7mm}
+strong{font-weight:normal;background:linear-gradient(transparent 65%,var(--yellow) 65% 94%,transparent 94%)}
+main .katex{font-size:1.07em}
+main .katex-display{color:var(--blue);font-size:13pt;margin:3.3mm auto!important}
+main .katex-display>.katex{white-space:nowrap}
+main svg{width:98%;margin:3mm auto}
+.sketch{float:right;width:40mm;height:40mm;margin:0 0 2mm 4mm;background-size:300% 200%}
+main aside{clear:both;margin-top:4mm;line-height:1.35}
+main .foot{font:9.5pt/1.32 Arial;border-top:1px solid var(--blue);padding-top:2.5mm;margin-top:4mm}
+main b{color:var(--blue);font:bold 10pt Arial;display:inline-block;width:7mm}
+main .task{padding-left:7mm;text-indent:-7mm}
+main .task strong{color:var(--blue);background:none;font-weight:bold}
+main .task .katex{text-indent:0}
+.p2 .sketch{width:66mm;height:66mm;float:none;margin:0 auto 4mm}
+.p2 main h1{font-size:27pt}
+.p2 main aside,.p17 main aside{font:11pt/1.4 "Segoe Print";color:var(--pencil);border:0;transform:rotate(-2deg)}
+.p3 .sketch{width:50mm;height:50mm}
+.p6 .sketch,.p8 .sketch,.p11 .sketch{width:34mm;height:34mm}
+.p18{background:#e8f1fa}
+.p18 h1{color:var(--blue)}
+.p18 .issue:after{background:var(--yellow)}
+.p19 main .task{margin-top:4mm}
+.p20 .sketch{width:45mm;height:45mm}
+.p20 h2:nth-of-type(2){clear:both}
+.p20 .task{margin-top:2.5mm}
+main .foot .katex{font-size:1em}
+
+.p13 main,.p15 main,.p18 main,.p19 main{line-height:1.32}
+.p19 main .task{margin-top:3mm}
+.p13 main .katex-display,.p15 main .katex-display{margin:2.5mm auto!important}
+.p9 main aside{margin-top:2mm}
+.p12 main h2{margin-top:3mm}
+.p17 main aside{margin-top:2mm}
+.p20 .task{margin-top:2mm}
+
+.key main{font-size:11pt;line-height:1.32}
+.key main h2{margin-top:3mm}
+.p9 main,.p12 main{line-height:1.34}
+.p9 main .katex-display{margin:2.6mm auto!important}
+.p13 main aside{margin-top:2mm}
+.p17 main svg{margin:2.5mm auto}
+

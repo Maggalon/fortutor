@@ -1,6 +1,7 @@
 import type { Database } from "./types";
 import { hashPassword, hashToken } from "./security";
 export const empty = (): Database => ({
+  materials: [],
   accounts: [],
   students: [],
   groups: [],

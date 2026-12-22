@@ -98,16 +98,18 @@ export function StudentsPick({
     </div>
   );
 }
-function FilesUpload({
+export function FilesUpload({
+  initialFiles = [],
   onFiles,
   demo,
   onBusy,
 }: {
   onFiles: (ids: string[]) => void;
+  initialFiles?: { id: string; name: string }[];
   demo: boolean;
   onBusy: (value: boolean) => void;
 }) {
-  const [files, setFiles] = useState<{ id: string; name: string }[]>([]),
+  const [files, setFiles] = useState(initialFiles),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   async function upload(list: FileList | null) {

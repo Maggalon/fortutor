@@ -1,0 +1,37 @@
+@page{size:148mm 210mm;margin:0}
+:root{--ink:#18213d;--blue:#183bbc;--sky:#b9d7f2;--paper:#faf9f5;--yellow:#ffe968;--pencil:#74736f}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);font:11.5pt/16pt Georgia,serif;background:#ddd;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+section{position:relative;width:148mm;height:210mm;padding:9mm 12mm 16mm;background:var(--paper);break-after:page}
+header,footer{display:flex;align-items:center;justify-content:space-between;border-bottom:1pt solid var(--blue);padding-bottom:2mm;color:var(--blue)}
+footer{position:absolute;bottom:8mm;left:12mm;right:12mm;border:0;border-top:.5pt solid;padding:2mm 0 0}
+small,footer,dt{font: bold 9pt/12pt Arial,sans-serif;letter-spacing:.07em;text-transform:uppercase}
+.logo{font:italic 24pt/1 Georgia;letter-spacing:-.07em}
+.issue{position:relative;margin-left:4mm}
+.issue:after{content:"";position:absolute;left:-10%;width:125%;top:105%;height:1.55mm;background:var(--yellow);transform:rotate(-6deg);clip-path:polygon(0 10%,97% 0,100% 80%,7% 100%)}
+.cover{padding:7mm;display:flex;flex-direction:column}
+.cover .logo{font-size:64pt}
+.cover small{font-size:11pt}
+.cover h1{font-size:34pt;margin:5mm 0}
+.cover img{width:100%;height:0;flex:1;object-fit:cover}
+h1,h2,p,dl,dd{margin:0}
+h1{font:normal 25pt/1.07 Georgia;letter-spacing:-.035em;margin:7mm 0 5mm}
+h2{font:italic 16pt/19pt Georgia;color:var(--blue);margin:5mm 0 1.5mm}
+p+p{margin-top:3mm}
+aside,dd,figcaption{font:10pt/14pt Arial}
+aside{border-left:1pt solid var(--sky);padding-left:3mm}
+.split{display:grid;grid-template-columns:80mm 36mm;gap:8mm;align-items:start;margin:5mm 0}
+.note{font:11pt/16pt "Segoe Print",cursive;color:var(--pencil);transform:rotate(-4deg);border:0;padding:0}
+mark{color:inherit;background:linear-gradient(transparent 62%,var(--yellow) 62% 92%,transparent 92%)}
+.eq{font-size:14pt;margin:4mm 0;color:var(--blue)}
+.katex-display{margin:0!important}
+dt{color:var(--blue);margin:4mm 0 1mm}
+.row{display:grid;grid-template-columns:19mm 34mm auto;align-items:center;gap:3mm;padding:2.5mm 0;border-bottom:.5pt solid var(--sky);font:10pt/13pt Arial}
+.row i{height:9mm;border:.4pt solid #0002}
+svg{display:block;width:100%;margin:3mm auto}
+svg text{font:14px Arial;fill:var(--ink)}
+figcaption{color:var(--ink)}
+.rule{border-top:.65pt solid var(--blue);padding-top:3mm;margin-top:5mm}
+@media screen{section{margin:5mm auto}}
+@media print{body{background:white}}
+

@@ -85,7 +85,7 @@ export function geminiConfigured() {
   return !!process.env.GEMINI_API_KEY?.trim();
 }
 
-function stripJsonFences(raw: string) {
+export function stripJsonFences(raw: string) {
   const trimmed = raw.trim();
   const match = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
   return match ? match[1].trim() : trimmed;
@@ -102,7 +102,7 @@ function modelChain() {
   return Array.from(new Set([primary, ...fallbacks]));
 }
 
-async function callGemini(
+export async function callGemini(
   systemInstruction: string,
   parts: Array<
     | { text: string }

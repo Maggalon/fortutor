@@ -4,6 +4,7 @@ import {
   SquaresFour,
   CalendarBlank,
   Notebook,
+  Books,
   Users,
   Wallet,
   ChartLine,
@@ -39,6 +40,8 @@ import {
 } from "@/lib/shared";
 import Auth, { request } from "./auth";
 import SubscriptionPanel from "./subscription";
+import Library from "./library";
+import dynamic from "next/dynamic";
 import LegalLinks from "./legal-links";
 import { timezoneOptions } from "@/lib/timezones";
 import {
@@ -53,10 +56,13 @@ import {
   ChannelLabel,
 } from "./ui";
 import Forms, { type DialogState, dialogTitle, type Mutate } from "./forms";
+const Practice = dynamic(() => import("./practice"));
 type View =
   | "overview"
   | "schedule"
   | "homework"
+  | "practice"
+  | "library"
   | "students"
   | "payments"
   | "reports"
@@ -66,6 +72,8 @@ const nav = [
   { id: "overview", name: "Обзор", icon: SquaresFour },
   { id: "schedule", name: "Расписание", icon: CalendarBlank },
   { id: "homework", name: "Домашние задания", icon: Notebook },
+  { id: "practice", name: "Практика", icon: Sparkle },
+  { id: "library", name: "Библиотека", icon: Books },
   { id: "students", name: "Ученики", icon: Users },
   { id: "payments", name: "Оплаты", icon: Wallet },
   { id: "reports", name: "Отчеты", icon: ChartLine },
@@ -91,7 +99,7 @@ function monday(d: Date) {
 export default function Platform({ demo }: { demo: boolean }) {
   const [s, setS] = useState<Snapshot | null>(null),
     [loading, setLoading] = useState(true),
-    [view, setView] = useState<View>("overview"),
+    [requestedView, setView] = useState<View>("overview"),
     [query, setQuery] = useState(""),
     [dialog, setDialog] = useState<DialogState | null>(null),
     [toast, setToast] = useState(""),
@@ -208,6 +216,17 @@ export default function Platform({ demo }: { demo: boolean }) {
       </>
     );
   const teacher = s.user.role === "teacher",
+    availableNav = nav.filter(
+      (n) =>
+        (n.id !== "subscription" || s.integrations.saas) &&
+        (teacher ||
+          ["overview", "schedule", "homework", "library", "settings"].includes(
+            n.id,
+          )),
+    ),
+    view = availableNav.some((n) => n.id === requestedView)
+      ? requestedView
+      : "overview",
     pending = s.submissions.filter((x) => x.status === "submitted"),
     match = (text: string) => text.toLowerCase().includes(query.toLowerCase());
   const props = { s, match, onDialog: setDialog, go, mutate: run };
@@ -240,29 +259,20 @@ export default function Platform({ demo }: { demo: boolean }) {
         </div>
         <span className="nav-caption">РАБОЧЕЕ ПРОСТРАНСТВО</span>
         <nav aria-label="Основная навигация">
-          {nav
-            .filter(
-              (n) =>
-                (n.id !== "subscription" || s.integrations.saas) &&
-                (teacher ||
-                  !["students", "payments", "reports", "subscription"].includes(
-                    n.id,
-                  )),
-            )
-            .map((n) => (
-              <button
-                key={n.id}
-                onClick={() => go(n.id)}
-                className={`nav-item ${view === n.id ? "active" : ""}`}
-                aria-current={view === n.id ? "page" : undefined}
-              >
-                <n.icon size={21} weight={view === n.id ? "fill" : "regular"} />
-                <span>{n.name}</span>
-                {n.id === "homework" && pending.length > 0 && teacher && (
-                  <span className="nav-count">{pending.length}</span>
-                )}
-              </button>
-            ))}
+          {availableNav.map((n) => (
+            <button
+              key={n.id}
+              onClick={() => go(n.id)}
+              className={`nav-item ${view === n.id ? "active" : ""}`}
+              aria-current={view === n.id ? "page" : undefined}
+            >
+              <n.icon size={21} weight={view === n.id ? "fill" : "regular"} />
+              <span>{n.name}</span>
+              {n.id === "homework" && pending.length > 0 && teacher && (
+                <span className="nav-count">{pending.length}</span>
+              )}
+            </button>
+          ))}
         </nav>
         <div className="sidebar-bottom">
           {!teacher && (
@@ -400,6 +410,23 @@ export default function Platform({ demo }: { demo: boolean }) {
           {view === "schedule" && <Schedule {...props} />}
           {view === "homework" && (
             <Homework {...props} refresh={refresh} notify={setToast} />
+          )}
+          {view === "practice" && teacher && (
+            <Practice
+              key={s.user.id}
+              userId={s.user.id}
+              enabled={s.integrations.gemini}
+              query={query}
+            />
+          )}
+          {view === "library" && (
+            <Library
+              key={s.user.id}
+              s={s}
+              query={query}
+              clearQuery={() => setQuery("")}
+              mutate={mutate}
+            />
           )}
           {view === "students" && teacher && <Students {...props} />}
           {view === "payments" && teacher && <Payments {...props} />}

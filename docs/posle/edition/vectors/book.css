@@ -1,0 +1,27 @@
+a{color:inherit;text-decoration:none}
+.cover h1{font-size:41pt;margin-bottom:2mm}
+.cover div{font:bold 10pt Arial;letter-spacing:.07em;color:var(--blue);text-transform:uppercase;margin-bottom:5mm;white-space:pre}
+.cover svg{width:100%;margin:1mm 0 0;flex:1;height:0}
+main{--s:1;font-size:calc(10.85pt * var(--s));line-height:1.36}
+main h1{font-size:calc(22.5pt * var(--s));margin:4.5mm 0 3mm}
+main h2{font-size:calc(14.4pt * var(--s));margin:3mm 0 1.3mm}
+main p+p{margin-top:2mm}
+main .katex-display{font-size:1.1em;margin:2.3mm auto!important}
+main .katex{font-size:1.065em;white-space:nowrap}
+figure{margin:10px 0}
+main figure>svg{width:100%;height:calc(198px * var(--s));margin:0 auto 2mm}
+figure text{font:italic 16px Georgia;fill:var(--ink);paint-order:stroke;stroke:var(--paper);stroke-width:3px;stroke-linejoin:round}
+svg .num{font:15px Arial}
+svg .hand{font:15px "Segoe Print";fill:#47557a}
+figcaption{font-size:.87em;line-height:1.32;color:#374565;text-align:center}
+nav{display:grid;grid-template-columns:1fr 1fr;gap:3mm 3mm}
+nav a{font:10.15pt/1.2 Arial;display:flex}
+nav b{font-size:9pt;flex-shrink:0}
+#p2 h2{font-size:13.6pt;margin:5.2mm 0 2.8mm;border-bottom:1px solid var(--sky);padding-bottom:1.1mm}
+#p2 h1{margin-bottom:2mm}
+main aside{font-size:10.2pt;border:0;border-top:1px solid var(--blue);margin-top:4mm;padding:2mm 0 0}
+aside a{color:var(--blue);text-decoration:underline}
+mark{background:#ffef94}
+main .katex svg{margin:0}
+main .katex-display .katex{font-size:1.04em}
+.cover svg text{font:italic 24px Georgia;fill:white}

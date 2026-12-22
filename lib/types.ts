@@ -57,6 +57,20 @@ export interface Lesson {
   attendance: Record<string, boolean>;
   rates: Record<string, number>;
 }
+export const materialSubjects = ["Математика", "Физика"] as const;
+export const materialKinds = ["Теория", "Задачи", "Разбор", "Справочник", "Проверочная работа"] as const;
+export interface Material {
+  id: string;
+  tutorId: string;
+  subject: (typeof materialSubjects)[number];
+  topic: string;
+  kind: (typeof materialKinds)[number];
+  title: string;
+  text: string;
+  url: string;
+  fileIds: string[];
+  updatedAt: string;
+}
 export interface Assignment {
   id: string;
   tutorId: string;
@@ -260,6 +274,7 @@ export interface SubscriptionView {
   configured: boolean;
 }
 export interface Database {
+  materials: Material[];
   accounts: Account[];
   students: Student[];
   groups: Group[];
@@ -283,6 +298,7 @@ export interface Database {
 }
 export type Collection = keyof Database;
 export interface Snapshot {
+  materials: Material[];
   user: Omit<Account, "passwordHash">;
   students: Student[];
   groups: Group[];
