@@ -377,7 +377,58 @@ function normalizePlot(raw: unknown): PlotSpec | undefined {
   };
 }
 
-function parseVisual(
+export const taskItemResponseSchema = {
+  type: "OBJECT",
+  properties: {
+    text: { type: "STRING" },
+    plot: {
+      type: "OBJECT",
+      nullable: true,
+      properties: {
+        xMin: { type: "NUMBER" },
+        xMax: { type: "NUMBER" },
+        yMin: { type: "NUMBER" },
+        yMax: { type: "NUMBER" },
+        xLabel: { type: "STRING" },
+        yLabel: { type: "STRING" },
+        xStep: { type: "NUMBER" },
+        yStep: { type: "NUMBER" },
+        curves: {
+          type: "ARRAY",
+          items: {
+            type: "OBJECT",
+            properties: {
+              expr: { type: "STRING" },
+              label: { type: "STRING" },
+              color: { type: "STRING" },
+              xMin: { type: "NUMBER" },
+              xMax: { type: "NUMBER" },
+              dashed: { type: "BOOLEAN" },
+            },
+            required: ["expr"],
+          },
+        },
+        points: {
+          type: "ARRAY",
+          items: {
+            type: "OBJECT",
+            properties: {
+              x: { type: "NUMBER" },
+              y: { type: "NUMBER" },
+              label: { type: "STRING" },
+            },
+            required: ["x", "y"],
+          },
+        },
+      },
+      required: ["xMin", "xMax", "yMin", "yMax"],
+    },
+    diagramSvg: { type: "STRING", nullable: true },
+  },
+  required: ["text"],
+};
+
+export function parseVisual(
   rec: Record<string, unknown>,
 ): Pick<HomeworkTaskItem, "plot" | "diagramSvg"> {
   const plot = normalizePlot(rec.plot);
@@ -431,57 +482,6 @@ export async function generateHomeworkTasks(input: {
     teacherNoteAboutStudent: input.note || "нет",
     taskCount: input.taskCount,
     extraInstructions: input.extraInstructions || "нет",
-  };
-
-  const taskItemResponseSchema = {
-    type: "OBJECT",
-    properties: {
-      text: { type: "STRING" },
-      plot: {
-        type: "OBJECT",
-        nullable: true,
-        properties: {
-          xMin: { type: "NUMBER" },
-          xMax: { type: "NUMBER" },
-          yMin: { type: "NUMBER" },
-          yMax: { type: "NUMBER" },
-          xLabel: { type: "STRING" },
-          yLabel: { type: "STRING" },
-          xStep: { type: "NUMBER" },
-          yStep: { type: "NUMBER" },
-          curves: {
-            type: "ARRAY",
-            items: {
-              type: "OBJECT",
-              properties: {
-                expr: { type: "STRING" },
-                label: { type: "STRING" },
-                color: { type: "STRING" },
-                xMin: { type: "NUMBER" },
-                xMax: { type: "NUMBER" },
-                dashed: { type: "BOOLEAN" },
-              },
-              required: ["expr"],
-            },
-          },
-          points: {
-            type: "ARRAY",
-            items: {
-              type: "OBJECT",
-              properties: {
-                x: { type: "NUMBER" },
-                y: { type: "NUMBER" },
-                label: { type: "STRING" },
-              },
-              required: ["x", "y"],
-            },
-          },
-        },
-        required: ["xMin", "xMax", "yMin", "yMax"],
-      },
-      diagramSvg: { type: "STRING", nullable: true },
-    },
-    required: ["text"],
   };
 
   const targetCount = Math.max(1, Math.floor(input.taskCount));

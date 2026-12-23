@@ -8,6 +8,9 @@ import { request } from "./auth";
 import { Field } from "./ui";
 import {
   profile,
+  practiceModes,
+  visualNumbers,
+  type PracticeMode,
   levels,
   checkAnswer,
   type PracticeTask,
@@ -15,7 +18,13 @@ import {
 import css from "./practice.module.css";
 
 type Task = PracticeTask & { attempt?: string };
-type Session = { date: number; title: string; level: string; tasks: Task[] };
+type Session = {
+  date: number;
+  title: string;
+  mode?: PracticeMode;
+  level?: string;
+  tasks: Task[];
+};
 
 function solved(s: Session) {
   return s.tasks.filter((t) => checkAnswer(t.attempt || "", t.answer)).length;
@@ -58,6 +67,7 @@ function Exercise({
   const correct = checkAnswer(task.attempt ?? "", task.answer);
   return (
     <form
+      id={`exercise-${index + 1}`}
       className={css.task}
       onSubmit={(e) => {
         e.preventDefault();
@@ -70,6 +80,16 @@ function Exercise({
     >
       <strong>Задача {index + 1}</strong>
       <Statement text={task.text} />
+      {task.diagramSvg && (
+        <img
+          className={css.diagram}
+          alt={`Рисунок к задаче ${index + 1}`}
+          src={
+            "data:image/svg+xml;charset=utf-8," +
+            encodeURIComponent(task.diagramSvg)
+          }
+        />
+      )}
       <div className={css.row}>
         <input
           aria-label={"Ответ на задачу " + (index + 1)}
@@ -116,7 +136,7 @@ export default function Practice({
   const key = "ft-practice-v1:" + userId;
   const [history, setHistory] = useState<Session[]>([]);
   const [active, setActive] = useState<number>();
-  const [exam, setExam] = useState(false);
+  const [mode, setMode] = useState<PracticeMode>("topic");
   const [topic, setTopic] = useState("");
   const [number, setNumber] = useState(1);
   const [variant, setVariant] = useState(0);
@@ -127,6 +147,8 @@ export default function Practice({
   const [warning, setWarning] = useState(false);
   const session = history.find((s) => s.date === active);
   const types = profile[number - 1];
+  const available =
+    enabled || (mode === "exam" && visualNumbers.includes(number));
   useEffect(() => {
     try {
       const data = JSON.parse(localStorage.getItem(key) ?? "[]");
@@ -136,12 +158,14 @@ export default function Practice({
             (s) =>
               typeof s?.date === "number" &&
               typeof s.title === "string" &&
-              typeof s.level === "string" &&
+              (s.level === undefined || typeof s.level === "string") &&
               Array.isArray(s.tasks) &&
               s.tasks.every(
                 (t: Task) =>
                   typeof t?.text === "string" &&
                   typeof t.answer === "string" &&
+                  (t.diagramSvg === undefined ||
+                    typeof t.diagramSvg === "string") &&
                   (t.attempt === undefined || typeof t.attempt === "string"),
               ),
           ),
@@ -163,24 +187,31 @@ export default function Practice({
     setBusy(true);
     setError("");
     try {
-      const params = exam
-        ? { mode: "exam", number, variant }
-        : { mode: "topic", topic: topic.trim() };
-      const { tasks } = await request("/api/practice/generate", {
-        ...params,
-        count,
-        level,
-      });
-      const title = exam
-        ? "№ " +
-          number +
-          " · " +
-          types[0] +
-          " · " +
-          (types[variant] && variant ? types[variant] : "Разные типы")
-        : topic.trim();
+      const params =
+        mode === "paper"
+          ? { mode }
+          : mode === "exam"
+            ? { mode, number, variant, count }
+            : { mode, topic: topic.trim(), count, level };
+      const { tasks } = await request("/api/practice/generate", params);
+      const title =
+        mode === "paper"
+          ? "Профильный ЕГЭ · Часть 1"
+          : mode === "exam"
+            ? "№ " +
+              number +
+              " · " +
+              types[0] +
+              " · " +
+              (types[variant] && variant ? types[variant] : "Разные типы")
+            : topic.trim();
       const date = Date.now();
-      save([{ date, title, level, tasks }, ...history].slice(0, 20));
+      save(
+        [{ date, title, mode, level: params.level, tasks }, ...history].slice(
+          0,
+          20,
+        ),
+      );
       setActive(date);
     } catch (e) {
       setError((e as Error).message);
@@ -214,9 +245,31 @@ export default function Practice({
               {solved(session) === session.tasks.length
                 ? "Тренировка завершена! "
                 : ""}
-              Решено {solved(session)} из {session.tasks.length} ·{" "}
-              {session.level} уровень
+              Решено {solved(session)} из {session.tasks.length}
+              {session.level && ` · ${session.level} уровень`}
             </p>
+            {session.mode === "paper" && (
+              <nav className={css.numbers} aria-label="Перейти к заданию">
+                {session.tasks.map((t, i) => {
+                  const done = checkAnswer(t.attempt ?? "", t.answer);
+                  return (
+                    <button
+                      type="button"
+                      key={i}
+                      className={done ? css.done : ""}
+                      aria-label={`Задание ${i + 1}${done ? ", решено" : ""}`}
+                      onClick={() =>
+                        document
+                          .getElementById(`exercise-${i + 1}`)
+                          ?.scrollIntoView({ block: "start" })
+                      }
+                    >
+                      {i + 1}
+                    </button>
+                  );
+                })}
+              </nav>
+            )}
             <small>
               Подойдут целые числа, десятичные и обычные дроби. ИИ может
               ошибаться.
@@ -253,15 +306,15 @@ export default function Practice({
           >
             <h2>Новая тренировка</h2>
             <fieldset disabled={busy} className={css.fields}>
-              <div className="segmented">
-                {["По теме", "По номеру ЕГЭ"].map((label, i) => (
+              <div className={"segmented " + css.modes}>
+                {practiceModes.map(({ id, label }) => (
                   <button
                     type="button"
                     key={label}
-                    aria-pressed={exam === !!i}
-                    className={exam === !!i ? "selected" : ""}
+                    aria-pressed={mode === id}
+                    className={mode === id ? "selected" : ""}
                     onClick={() => {
-                      setExam(!!i);
+                      setMode(id);
                       setError("");
                     }}
                   >
@@ -269,7 +322,20 @@ export default function Practice({
                   </button>
                 ))}
               </div>
-              {exam ? (
+              {mode === "paper" ? (
+                <div className={css.paper}>
+                  <h3>Профильная математика · Часть 1</h3>
+                  <p>
+                    12 заданий с кратким ответом в порядке ЕГЭ. Номера и
+                    сложность заданы форматом экзамена.
+                  </p>
+                  <ol>
+                    {profile.map(([name]) => (
+                      <li key={name}>{name}</li>
+                    ))}
+                  </ol>
+                </div>
+              ) : mode === "exam" ? (
                 <>
                   <Field label="Профильная математика · Задания с коротким ответом">
                     <select
@@ -302,10 +368,7 @@ export default function Practice({
                 </>
               ) : (
                 <div>
-                  <Field
-                    label="Тема"
-                    hint="Тема отправляется в Gemini. Не указывайте личные данные."
-                  >
+                  <Field label="Тема">
                     <input
                       required
                       minLength={2}
@@ -324,38 +387,50 @@ export default function Practice({
                   </div>
                 </div>
               )}
-              <div className={css.options}>
-                <Field label="Уровень">
-                  <select
-                    value={level}
-                    onChange={(e) => setLevel(e.target.value)}
-                  >
-                    {levels.map((l) => (
-                      <option key={l}>{l}</option>
-                    ))}
-                  </select>
-                </Field>
-                <Field label="Задач">
-                  <select
-                    value={count}
-                    onChange={(e) => setCount(+e.target.value)}
-                  >
-                    {[1, 2, 3, 4, 5].map((n) => (
-                      <option key={n}>{n}</option>
-                    ))}
-                  </select>
-                </Field>
-              </div>
+              {mode !== "paper" && (
+                <div className={mode === "topic" ? css.options : undefined}>
+                  {mode === "topic" && (
+                    <Field label="Уровень">
+                      <select
+                        value={level}
+                        onChange={(e) => setLevel(e.target.value)}
+                      >
+                        {levels.map((l) => (
+                          <option key={l}>{l}</option>
+                        ))}
+                      </select>
+                    </Field>
+                  )}
+                  <Field label="Задач">
+                    <select
+                      value={count}
+                      onChange={(e) => setCount(+e.target.value)}
+                    >
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <option key={n}>{n}</option>
+                      ))}
+                    </select>
+                  </Field>
+                </div>
+              )}
               <button
                 className="primary"
-                disabled={!enabled || (!exam && topic.trim().length < 2)}
+                disabled={
+                  !available || (mode === "topic" && topic.trim().length < 2)
+                }
               >
                 <Sparkle size={18} />
-                {busy ? "Составляем задачи…" : "Создать тренировку"}
+                {busy
+                  ? "Составляем задачи…"
+                  : mode === "paper"
+                    ? "Создать вариант"
+                    : "Создать тренировку"}
               </button>
             </fieldset>
-            {!enabled && (
-              <p>Для создания тренировок подключите Gemini в настройках сервера.</p>
+            {!available && (
+              <p>
+                Для создания тренировок подключите Gemini в настройках сервера.
+              </p>
             )}
             {error && (
               <p role="alert" className={css.error}>

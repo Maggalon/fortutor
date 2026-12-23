@@ -220,9 +220,8 @@ export default function Platform({ demo }: { demo: boolean }) {
       (n) =>
         (n.id !== "subscription" || s.integrations.saas) &&
         (teacher ||
-          ["overview", "schedule", "homework", "library", "settings"].includes(
-            n.id,
-          )),
+          ["overview", "schedule", "homework", "practice", "library", "settings"]
+            .includes(n.id)),
     ),
     view = availableNav.some((n) => n.id === requestedView)
       ? requestedView
@@ -411,7 +410,7 @@ export default function Platform({ demo }: { demo: boolean }) {
           {view === "homework" && (
             <Homework {...props} refresh={refresh} notify={setToast} />
           )}
-          {view === "practice" && teacher && (
+          {view === "practice" && (
             <Practice
               key={s.user.id}
               userId={s.user.id}

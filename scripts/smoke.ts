@@ -103,6 +103,16 @@ try {
     "",
   );
   studentCookie = joined.response.headers.get("set-cookie")!.split(";")[0];
+  // Geometry is generated locally, so this check needs no Gemini credentials.
+  for (const cookie of [studentCookie, teacherCookie]) {
+    const { result } = await post(
+      "practice/generate",
+      { mode: "exam", number: 1, variant: 1, count: 1 },
+      cookie,
+    );
+    strict.equal(result.tasks.length, 1);
+    strict.match(result.tasks[0].diagramSvg, /^<svg/);
+  }
   await post("action", {
     action: "assignment.create",
     title: "Тест HTTP",

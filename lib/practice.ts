@@ -65,7 +65,20 @@ export const profile = [
 
 export const levels = ["Базовый", "Средний", "Продвинутый"] as const;
 
-export type PracticeTask = { text: string; answer: string };
+export type PracticeTask = {
+  text: string;
+  answer: string;
+  diagramSvg?: string;
+};
+
+export const practiceModes = [
+  { id: "topic", label: "По теме" },
+  { id: "exam", label: "По номеру ЕГЭ" },
+  { id: "paper", label: "Вариант ЕГЭ" },
+] as const;
+export type PracticeMode = (typeof practiceModes)[number]["id"];
+
+export const visualNumbers = [1, 2, 3, 8, 11];
 export const decimal = /^[+-]?\d{1,15}(?:[.,]\d{1,12})?$/;
 
 function ratio(raw: string) {

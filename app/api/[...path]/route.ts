@@ -296,7 +296,6 @@ export async function POST(req: NextRequest, ctx: Context) {
     if (p === "practice/generate") {
       const body = await json(req);
       const input = await userTransaction(raw, (d, u) => {
-        assert(u.role === "teacher", "Практика доступна только преподавателю", 403);
         assertSubscription(d, u.tutorId);
         const params = practiceSchema.parse(body);
         assert(
